@@ -12,7 +12,8 @@ img{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 @keyframes waveBar{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
 
 /* iPhoneのホーム画面追加時(standalone)は100dvhが画面より短くなり下に余白が出るため、
-   JSが実画面高さを--app-hに入れる。JS無効時は100dvhにフォールバック */
+   JSが実画面高さを--app-hに入れ、伸ばした分の半分を--app-topで上へずらして
+   上下中央に置く（下に寄りすぎ防止）。JS無効時は100dvhにフォールバック */
 #app{position:fixed;top:var(--app-top,0px);left:0;right:0;margin:0 auto;height:100dvh;height:var(--app-h,100dvh);width:100%;max-width:520px;overflow:hidden;display:flex;flex-direction:column;background:linear-gradient(180deg,#1e7fe0,#3fa9f5 45%,#8fd4ff 78%,#cdeeff);box-shadow:0 0 60px rgba(0,0,0,.5)}
 #bg{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;object-position:50% 30%;filter:brightness(1.1);pointer-events:none}
 #bgShade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(30,110,210,.10),transparent 30%,transparent 62%,rgba(20,70,150,.20));pointer-events:none}
