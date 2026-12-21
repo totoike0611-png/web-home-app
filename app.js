@@ -739,16 +739,365 @@ function bindStockForms(){
   });
 }
 
+/* ---------- カレンダー（元画面準拠：月表示・予定CRUD・iCal連携） ---------- */
+let calCursor=(()=>{const d=new Date();return{y:d.getFullYear(),m:d.getMonth()}})();
+let calSelected=localDateKey(new Date());
+let calEditId=null,calMsg='',calFetching=false;
+function calLocalEvents(){const a=store.get('calendarEvents',[]);return Array.isArray(a)?a:[]}
+function saveCalLocal(a){store.set('calendarEvents',a)}
+function calIcalEvents(){const a=store.get('icalEvents',[]);return Array.isArray(a)?a:[]}
+function dateKeyAdd(key,n){const d=new Date(key+'T12:00:00');d.setDate(d.getDate()+n);return localDateKey(d)}
+function calExpand(ev,fromKey,toKey){
+  /* 繰り返し・複数日を、表示範囲内の日付ごとの予定に展開する */
+  const out=[];
+  const startKey=ev.date;
+  const durDays=Math.max(0,Math.round((new Date((ev.endDate||ev.date)+'T12:00:00')-new Date(ev.date+'T12:00:00'))/86400000));
+  const pushOcc=occKey=>{
+    for(let i=0;i<=Math.min(durDays,62);i++){
+      const k=dateKeyAdd(occKey,i);
+      if(k<fromKey||k>toKey)continue;
+      out.push({...ev,date:k,occDate:occKey,multi:durDays>0,dayIndex:i});
+    }
+  };
+  if(!ev.rrule){pushOcc(startKey);return out}
+  const rr={};String(ev.rrule).split(';').forEach(p=>{const i=p.indexOf('=');if(i>0)rr[p.slice(0,i)]=p.slice(i+1)});
+  const freq=rr.FREQ,interval=Math.max(1,parseInt(rr.INTERVAL||'1',10)||1);
+  const count=rr.COUNT?parseInt(rr.COUNT,10):Infinity;
+  const until=rr.UNTIL?rr.UNTIL.replace(/[^0-9]/g,'').slice(0,8):null;
+  const untilKey=until?`${until.slice(0,4)}-${until.slice(4,6)}-${until.slice(6,8)}`:null;
+  const ex=new Set(ev.exdates||[]);
+  let made=0;
+  const tryOcc=k=>{
+    if(made>=count)return false;
+    if(untilKey&&k>untilKey)return false;
+    made++;
+    if(!ex.has(k))pushOcc(k);
+    return true;
+  };
+  if(freq==='WEEKLY'&&rr.BYDAY){
+    const days=rr.BYDAY.split(',').map(d=>['SU','MO','TU','WE','TH','FR','SA'].indexOf(d.trim())).filter(d=>d>=0);
+    const base=new Date(startKey+'T12:00:00');
+    const weekStart=dateKeyAdd(startKey,-base.getDay());
+    for(let w=0;w<520;w+=interval){
+      let any=false;
+      for(const dow of days.sort((a,b)=>a-b)){
+        const k=dateKeyAdd(weekStart,w*7+dow);
+        if(k<startKey)continue;
+        if(k>toKey&&made>=count)break;
+        if(!tryOcc(k))return out;
+        any=true;
+        if(k>toKey&&w>0&&dateKeyAdd(weekStart,w*7)>toKey)return out;
+      }
+      if(dateKeyAdd(weekStart,w*7)>toKey&&w>0)return out;
+      if(!any&&dateKeyAdd(weekStart,w*7)>toKey)return out;
+    }
+    return out;
+  }
+  let k=startKey;
+  for(let i=0;i<2000;i++){
+    if(k>toKey&&i>0&&freq!=='YEARLY')break;
+    if(!tryOcc(k))break;
+    const d=new Date(k+'T12:00:00');
+    if(freq==='DAILY')d.setDate(d.getDate()+interval);
+    else if(freq==='WEEKLY')d.setDate(d.getDate()+7*interval);
+    else if(freq==='MONTHLY')d.setMonth(d.getMonth()+interval);
+    else if(freq==='YEARLY')d.setFullYear(d.getFullYear()+interval);
+    else break;
+    k=localDateKey(d);
+    if(k>toKey&&made>=count)break;
+    if(k>dateKeyAdd(toKey,366))break;
+  }
+  return out;
+}
+function calEventsInRange(fromKey,toKey){
+  const all=[...calLocalEvents(),...calIcalEvents()];
+  const out=[];
+  for(const ev of all)out.push(...calExpand(ev,fromKey,toKey));
+  return out.sort((a,b)=>(a.date<b.date?-1:a.date>b.date?1:0)||((a.time||'')<(b.time||'')?-1:(a.time||'')>(b.time||'')?1:0));
+}
+function parseIcal(text){
+  const lines=String(text).replace(/\r\n[ \t]/g,'').replace(/\n[ \t]/g,'').split(/\r?\n/);
+  const events=[];let cur=null;
+  const unesc=s=>String(s||'').replace(/\\n/gi,'\n').replace(/\\,/g,',').replace(/\\;/g,';').replace(/\\\\/g,'\\');
+  const parseDt=(val,params)=>{
+    const v=String(val).trim();
+    const m=v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/);
+    if(!m)return null;
+    if(!m[4])return{date:`${m[1]}-${m[2]}-${m[3]}`,time:'',allDay:true};
+    if(m[7]){
+      const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0)));
+      return{date:localDateKey(d),time:`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`,allDay:false};
+    }
+    /* TZID付き・フローティングは端末のローカル時刻として扱う（日本国内の予定を想定） */
+    return{date:`${m[1]}-${m[2]}-${m[3]}`,time:`${m[4]}:${m[5]}`,allDay:false};
+  };
+  for(const line of lines){
+    if(line==='BEGIN:VEVENT'){cur={exdates:[]};continue}
+    if(line==='END:VEVENT'){
+      if(cur&&cur._start){
+        const end=cur._end;
+        let endDate=cur._start.date;
+        if(end){
+          endDate=end.date;
+          /* 終日予定のDTENDは排他的（翌日）なので1日戻す */
+          if(cur._start.allDay&&endDate>cur._start.date)endDate=dateKeyAdd(endDate,-1);
+          if(endDate<cur._start.date)endDate=cur._start.date;
+        }
+        events.push({
+          id:'ical:'+(cur._uid||(cur._start.date+cur._title)),
+          date:cur._start.date,time:cur._start.time||'',endTime:end&&!cur._start.allDay?end.time:'',
+          endDate,title:cur._title||'(無題)',note:cur._note||'',source:'ical',
+          rrule:cur._rrule||'',exdates:cur.exdates
+        });
+      }
+      cur=null;continue;
+    }
+    if(!cur)continue;
+    const idx=line.indexOf(':');if(idx<0)continue;
+    const left=line.slice(0,idx),val=line.slice(idx+1);
+    const name=left.split(';')[0].toUpperCase();
+    const params=left.slice(name.length);
+    if(name==='DTSTART')cur._start=parseDt(val,params);
+    else if(name==='DTEND')cur._end=parseDt(val,params);
+    else if(name==='SUMMARY')cur._title=unesc(val);
+    else if(name==='DESCRIPTION')cur._note=unesc(val).slice(0,500);
+    else if(name==='UID')cur._uid=val.trim();
+    else if(name==='RRULE')cur._rrule=val.trim();
+    else if(name==='EXDATE')val.split(',').forEach(v=>{const p=parseDt(v,params);if(p)cur.exdates.push(p.date)});
+  }
+  return events;
+}
+async function fetchIcal(url){
+  const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),20000);
+  try{
+    const r=await fetch(url,{signal:ctrl.signal,cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    const text=await r.text();
+    if(!/BEGIN:VCALENDAR/.test(text))throw new Error('iCal形式ではありません');
+    return parseIcal(text);
+  }finally{clearTimeout(timer)}
+}
+async function refreshIcal(manual){
+  const url=store.get('icalUrl','');
+  if(!url||calFetching)return;
+  calFetching=true;
+  if(manual)renderCalendarSheet('Googleカレンダーを確認中…');
+  try{
+    const evs=await fetchIcal(url);
+    store.set('icalEvents',evs);store.set('icalFetchedAt',new Date().toISOString());
+    calMsg=`Googleカレンダーを更新したよ（${evs.length}件）。`;
+  }catch(e){
+    calMsg='URLから直接取得できなかったよ（Google側の制限の可能性）。下の「.icsファイルを取り込む」か、Googleカレンダーを開いて確認してね。';
+  }finally{
+    calFetching=false;
+    if(!$('#sheet').hidden&&$('#sheetTitle').textContent==='カレンダー')renderCalendarSheet();
+  }
+}
+function renderCalendarSheet(msg){
+  if(msg!=null)calMsg=msg;
+  const {y,m}=calCursor;
+  const first=new Date(y,m,1),last=new Date(y,m+1,0);
+  const fromKey=localDateKey(first),toKey=localDateKey(last);
+  const events=calEventsInRange(fromKey,toKey);
+  const byDate={};events.forEach(ev=>{(byDate[ev.date]=byDate[ev.date]||[]).push(ev)});
+  const todayKey=localDateKey(new Date());
+  const selLabel=`${Number(calSelected.slice(5,7))}月${Number(calSelected.slice(8,10))}日`;
+  const selEvents=(byDate[calSelected]||[]).slice();
+  let cells='';
+  for(let i=0;i<first.getDay();i++)cells+='<div></div>';
+  for(let d=1;d<=last.getDate();d++){
+    const key=localDateKey(new Date(y,m,d));
+    const has=(byDate[key]||[]).length>0;
+    const cls=key===calSelected?'sel':key===todayKey?'today':'';
+    cells+=`<button type="button" class="calDay ${cls}" data-calday="${key}" aria-label="${m+1}月${d}日${key===todayKey?'（今日）':''}" aria-pressed="${key===calSelected}">${d}${has?'<span class="calDot"></span>':''}</button>`;
+  }
+  const editEv=calEditId?calLocalEvents().find(e=>e.id===calEditId):null;
+  const listHtml=selEvents.length?`<ul class="calList">${selEvents.map(ev=>`
+    <li class="calItem hand-chip">
+      ${ev.time?`<span class="calTime">${esc(ev.time)}${ev.endTime?'–'+esc(ev.endTime):''}</span>`:'<span class="calTime">終日</span>'}
+      <span class="calMain"><span class="calTitle">${esc(ev.title)}${ev.source==='ical'?'<span class="calBadge">Google</span>':'<span class="calBadge local">この端末</span>'}${ev.multi?`<span class="calBadge">${ev.dayIndex+1}日目</span>`:''}</span>
+      ${ev.note?`<span class="calNote">${esc(ev.note)}</span>`:''}</span>
+      ${ev.source!=='ical'?`<button class="pillBtn gray small" data-caled="${esc(ev.id)}">編集</button>
+      <button class="pillBtn small calDel" data-caldel="${esc(ev.id)}" aria-label="予定「${esc(ev.title)}」を削除">消す</button>`:''}
+    </li>`).join('')}</ul>`:'<p class="note">予定はまだないよ</p>';
+  const icalUrl=store.get('icalUrl','');
+  const fetchedAt=store.get('icalFetchedAt',null);
+  openSheet('カレンダー',`
+  <div class="calHead">
+    <button class="pillBtn gray" id="calPrev" aria-label="前の月">←</button>
+    <div class="calHeadMid"><div class="calMonth">${y}年${m+1}月</div>
+    <button class="calRefresh" id="calRefresh" ${calFetching?'disabled':''}>${calFetching?'Googleカレンダーを確認中…':'Googleカレンダーを更新'}</button></div>
+    <button class="pillBtn gray" id="calNext" aria-label="次の月">→</button>
+  </div>
+  <div class="calWeek">${'日月火水木金土'.split('').map(d=>`<div>${d}</div>`).join('')}</div>
+  <div class="calGrid">${cells}</div>
+  <div class="locRow" style="margin-top:8px"><button class="pillBtn" id="calToday">今日に戻る</button></div>
+  <p class="sheetSubTitle">${selLabel}の予定</p>
+  ${listHtml}
+  ${calMsg?`<p class="note" role="status">${esc(calMsg)}</p>`:''}
+  <form id="calForm">
+    <p class="sheetSubTitle">${editEv?'予定を編集':selLabel+'に予定を追加'}</p>
+    <input id="calTitle" placeholder="予定の名前（例：歯医者）" aria-label="予定の名前" value="${editEv?esc(editEv.title):''}">
+    <div class="inlineForm">
+      <label>日付<input id="calDate" type="date" value="${editEv?editEv.date:calSelected}"></label>
+      <label>開始<input id="calTime" type="time" value="${editEv?esc(editEv.time||''):''}"></label>
+      <label>終了<input id="calEnd" type="time" value="${editEv?esc(editEv.endTime||''):''}"></label>
+    </div>
+    <input id="calNote" placeholder="メモ（任意）" aria-label="メモ（任意）" value="${editEv?esc(editEv.note||''):''}">
+    <p class="note" id="calErr" role="alert"></p>
+    <div class="locRow">
+      <button class="pillBtn blue" type="submit">${editEv?'保存':'予定を追加'}</button>
+      ${editEv?'<button class="pillBtn gray" type="button" id="calCancel">キャンセル</button>':''}
+    </div>
+  </form>
+  <p class="note">ここで追加した予定はこの端末の中だけに保存されます。Googleカレンダーへ入れたいときは下の書き出しを使ってね。</p>
+  <p class="sheetSubTitle">Googleカレンダー連携（iCal）</p>
+  <p class="note">Googleカレンダーの設定→対象カレンダー→「カレンダーの統合」にある「iCal形式の非公開URL」または公開URLを貼ると、予定を読み込んで表示します（読み取り専用）。非公開URLはパスワード同然なので共有しないでね。URLと予定はこの端末の中だけに保存され、取得はGoogleへ直接つなぎます。${fetchedAt?'最終取得 '+fmtClock(fetchedAt):''}</p>
+  <input id="calIcalUrl" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" aria-label="iCal URL" value="${esc(icalUrl)}">
+  <div class="locRow">
+    <button class="pillBtn blue" id="calIcalSave">URLを保存して読み込む</button>
+    <button class="pillBtn gray" id="calIcalClear">連携を解除</button>
+  </div>
+  <label class="note">URLで取れないときは、Googleカレンダーから書き出した .ics ファイルを取り込んでね。
+    <input id="calIcalFile" type="file" accept=".ics,text/calendar"></label>
+  <div class="locRow">
+    <button class="pillBtn" id="calExport">この端末の予定を書き出す（.ics）</button>
+    <a class="pillBtn" href="https://calendar.google.com" target="_blank" rel="noopener">Googleカレンダーを開く</a>
+  </div>`);
+  $('#calPrev').onclick=()=>{calCursor=m===0?{y:y-1,m:11}:{y,m:m-1};renderCalendarSheet('')};
+  $('#calNext').onclick=()=>{calCursor=m===11?{y:y+1,m:0}:{y,m:m+1};renderCalendarSheet('')};
+  $('#calToday').onclick=()=>{const d=new Date();calCursor={y:d.getFullYear(),m:d.getMonth()};calSelected=localDateKey(d);renderCalendarSheet('')};
+  $('#calRefresh').onclick=()=>{
+    if(!store.get('icalUrl','')){renderCalendarSheet('先に下のiCal URLを保存してね。');return}
+    refreshIcal(true);
+  };
+  document.querySelectorAll('[data-calday]').forEach(b=>b.onclick=()=>{calSelected=b.dataset.calday;calEditId=null;renderCalendarSheet('')});
+  document.querySelectorAll('[data-caled]').forEach(b=>b.onclick=()=>{calEditId=b.dataset.caled;renderCalendarSheet('')});
+  document.querySelectorAll('[data-caldel]').forEach(b=>b.onclick=()=>{
+    const a=calLocalEvents();const ev=a.find(e=>e.id===b.dataset.caldel);
+    saveCalLocal(a.filter(e=>e.id!==b.dataset.caldel));
+    if(calEditId===b.dataset.caldel)calEditId=null;
+    renderCalendarSheet(ev?`「${ev.title}」を消したよ。`:'消したよ。');
+  });
+  const cancel=$('#calCancel');if(cancel)cancel.onclick=()=>{calEditId=null;renderCalendarSheet('')};
+  $('#calForm').onsubmit=e=>{
+    e.preventDefault();
+    const title=$('#calTitle').value.trim(),date=$('#calDate').value;
+    const time=$('#calTime').value,endTime=$('#calEnd').value,note=$('#calNote').value.trim();
+    if(!title){$('#calErr').textContent='予定の名前を入れてね';return}
+    if(!date){$('#calErr').textContent='日付を選んでね';return}
+    if(time&&endTime&&endTime<=time){$('#calErr').textContent='終了時刻は開始より後にしてね';return}
+    const a=calLocalEvents();
+    if(editEv){
+      const i=a.findIndex(x=>x.id===editEv.id);
+      if(i>=0)a[i]={...a[i],title,date,time,endTime,note};
+      calEditId=null;calSelected=date;
+      const d=new Date(date+'T12:00:00');calCursor={y:d.getFullYear(),m:d.getMonth()};
+      saveCalLocal(a);renderCalendarSheet('予定を保存したよ♪');
+    }else{
+      a.push({id:'local:'+Date.now()+Math.random().toString(36).slice(2,7),title,date,time,endTime,note,source:'local'});
+      saveCalLocal(a);calSelected=date;
+      renderCalendarSheet('予定を追加したよ♪');
+    }
+  };
+  $('#calIcalSave').onclick=()=>{
+    const url=$('#calIcalUrl').value.trim();
+    if(!/^https:\/\//.test(url)){renderCalendarSheet('https:// で始まるiCal URLを入れてね。');return}
+    store.set('icalUrl',url);refreshIcal(true);
+  };
+  $('#calIcalClear').onclick=()=>{
+    store.set('icalUrl','');store.set('icalEvents',[]);store.set('icalFetchedAt',null);
+    renderCalendarSheet('Googleカレンダー連携を解除したよ。');
+  };
+  $('#calIcalFile').onchange=async e=>{
+    const f=e.target.files&&e.target.files[0];if(!f)return;
+    try{
+      const evs=parseIcal(await f.text());
+      if(!evs.length)throw new Error('予定が見つかりません');
+      store.set('icalEvents',evs);store.set('icalFetchedAt',new Date().toISOString());
+      renderCalendarSheet(`.icsを取り込んだよ（${evs.length}件）。`);
+    }catch(err){renderCalendarSheet('取り込めなかったよ: '+err.message)}
+  };
+  $('#calExport').onclick=()=>{
+    const escI=s=>String(s||'').replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\n/g,'\\n');
+    const stamp=new Date().toISOString().replace(/[-:]/g,'').split('.')[0]+'Z';
+    const body=calLocalEvents().map(ev=>{
+      const d=ev.date.replace(/-/g,'');
+      const start=ev.time?`DTSTART:${d}T${ev.time.replace(':','')}00`:`DTSTART;VALUE=DATE:${d}`;
+      const end=ev.endTime?`DTEND:${d}T${ev.endTime.replace(':','')}00`:'';
+      return ['BEGIN:VEVENT','UID:'+ev.id+'@web-home-app','DTSTAMP:'+stamp,start,end,
+        'SUMMARY:'+escI(ev.title),ev.note?'DESCRIPTION:'+escI(ev.note):'','END:VEVENT'].filter(Boolean).join('\r\n');
+    }).join('\r\n');
+    const blob=new Blob(['BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//web-home-app//JA\r\n'+body+'\r\nEND:VCALENDAR\r\n'],{type:'text/calendar'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='homeapp-events.ics';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  };
+  /* 元画面と同様、開いたときにGoogleカレンダーを確認する（10分以内の取得は省略） */
+  const lastFetch=store.get('icalFetchedAt',null);
+  if(icalUrl&&!calFetching&&(!lastFetch||Date.now()-new Date(lastFetch)>600000))refreshIcal(false);
+}
+
+/* ---------- X・注目トピック（元画面準拠） ---------- */
+let topicsFetching=false;
+function cachedTopics(){const t=store.get('topics',null);return t&&Array.isArray(t.lines)?t:{lines:[],updatedAt:null}}
+async function fetchTopics(){
+  /* XのトレンドはAPIなしでは直接読めないため、Yahoo!ニュースの話題カテゴリRSSを
+     CORS対応のrss2json経由で読み、軽い話題（エンタメ・スポーツ・IT）を一言化する */
+  const cats=['entertainment','sports','it'];
+  const lines=[];
+  for(const c of cats){
+    const rss=`https://news.yahoo.co.jp/rss/topics/${c}.xml`;
+    const r=await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent(rss));
+    if(!r.ok)continue;
+    const j=await r.json();
+    for(const item of (j.items||[]).slice(0,2)){
+      const title=String(item.title||'').trim();
+      if(title)lines.push({text:`「${title}」が話題になってるみたいだよ。`,link:item.link||''});
+    }
+  }
+  return lines.slice(0,5);
+}
+async function refreshTopics(manual){
+  if(topicsFetching)return;
+  topicsFetching=true;
+  if(manual)renderSnsSheet();
+  try{
+    const lines=await fetchTopics();
+    if(lines.length)store.set('topics',{lines,updatedAt:new Date().toISOString()});
+  }catch(e){/* 失敗時は前回のトピックを残す */}
+  topicsFetching=false;
+  if(!$('#sheet').hidden&&$('#sheetTitle').textContent==='X・注目トピック')renderSnsSheet();
+}
+function renderSnsSheet(){
+  const t=cachedTopics();
+  const updated=t.updatedAt?new Date(t.updatedAt):null;
+  const lines=t.lines.map(l=>typeof l==='string'?{text:l,link:''}:l);
+  openSheet('X・注目トピック',`
+  <a class="xCard" href="https://x.com/explore/tabs/trending" target="_blank" rel="noopener" aria-label="Xを開く">
+    <span class="xCardName">X</span><span class="xCardNote">トレンドを開く</span>
+  </a>
+  <p class="note">Instagram・Threadsは右のアイコンから開くと自分のアカウントに繋がります。</p>
+  <p class="sheetSubTitle">注目のトピック</p>
+  ${topicsFetching&&!lines.length?'<p class="centerBox">読み込み中…</p>'
+    :lines.length?`<ul class="topicList">${lines.map(l=>`<li class="topicItem">${l.link?`<a href="${esc(l.link)}" target="_blank" rel="noopener">${esc(l.text)}</a>`:esc(l.text)}</li>`).join('')}</ul>`
+    :'<p class="note">まだトピックを取得できていないよ。下のボタンで更新してみてね。</p>'}
+  <div class="sheetFoot">
+    <p class="note">${updated?fmtClock(t.updatedAt)+' 更新':'未更新'}・6時間ごとに自動更新</p>
+    <button class="pillBtn dark" id="topicRefresh" ${topicsFetching?'disabled':''} aria-label="注目トピックを更新する">${topicsFetching?'確認中…':'トピック更新'}</button>
+  </div>
+  <p class="note">Web版はXのトレンドを直接読めないため、ニュースの話題カテゴリから拾っています。Xそのものは上のカードから開いてね。</p>`);
+  $('#topicRefresh').onclick=()=>refreshTopics(true);
+  if(!topicsFetching&&(!t.updatedAt||Date.now()-new Date(t.updatedAt)>6*3600000))refreshTopics(false);
+}
+
 const sheets={
   weather(){renderWeatherSheet()},
   health(){renderHealthSheet()},
   stocks(){renderStocksSheet()},
-  sns(){openSheet('X・注目トピック',`<a class="act" href="https://x.com" target="_blank" rel="noopener">Xを開く</a>
-    <a class="act" href="https://www.instagram.com/orafol202/" target="_blank" rel="noopener">Instagram</a>
-    <a class="act" href="https://www.threads.net/@orafol202" target="_blank" rel="noopener">Threads</a>`)},
+  sns(){renderSnsSheet()},
   mail(){openSheet('メール',`<p>Web版はGmailを直接開きます。</p><a class="act" href="https://mail.google.com" target="_blank" rel="noopener">Gmailを開く</a>`)},
   music(){openSheet('音楽（Spotify）',`<p>Spotify Webプレイヤーを開きます。</p><a class="act" href="https://open.spotify.com" target="_blank" rel="noopener">Spotifyを開く</a>`)},
-  calendar(){openSheet('カレンダー',`<p>Googleカレンダーを開きます。</p><a class="act" href="https://calendar.google.com" target="_blank" rel="noopener">Googleカレンダーを開く</a>`)},
+  calendar(){renderCalendarSheet()},
   log(){
     const html=log.length?log.slice().reverse().map(m=>`<div class="log"><small>${new Date(m.at).toLocaleString('ja-JP')} ${m.role==='user'?'あなた':"μ's"} ${esc(m.provider||'')}</small><br>${esc(m.text)}</div>`).join(''):'<p>まだログがありません。</p>';
     openSheet('ログ・ファイル',html+'<button class="act sub" id="logClear">ログを消去</button>');
