@@ -1269,14 +1269,16 @@ const TACHIE_STYLES=[
   ['classic','最初のソシャゲ風','金髪ツインテールのアイドルドレス']
 ];
 const TACHIE_OUTFITS=[['pajama','チェック柄パジャマ','ブルーグレーの上下＋テディベア'],['tee','白リンガーT','黒スパッツ＋白スニーカー']];
-let tachieLoading=null;
+let tachieLoading=null,tachieLoaded=false;
 function loadTachieImages(){
-  if(window.TACHIE_IMAGES)return Promise.resolve(true);
-  if(!tachieLoading)tachieLoading=new Promise(res=>{
-    const s=document.createElement('script');s.src='tachie.js';
-    s.onload=()=>res(!!window.TACHIE_IMAGES);s.onerror=()=>{tachieLoading=null;res(false)};
-    document.head.appendChild(s);
-  });
+  if(tachieLoaded)return Promise.resolve(true);
+  if(!tachieLoading)tachieLoading=Promise.all(
+    Array.from({length:11},(_,i)=>new Promise((res,rej)=>{
+      const s=document.createElement('script');s.src=`tachie${i+1}.js`;
+      s.onload=res;s.onerror=rej;document.head.appendChild(s);
+    }))
+  ).then(()=>{tachieLoaded=!!window.TACHIE_IMAGES;return tachieLoaded})
+   .catch(()=>{tachieLoading=null;return false});
   return tachieLoading;
 }
 async function applyTachie(){
