@@ -38,7 +38,6 @@ function setPose(side){
 setPose(settings.side);
 applyTachie();
 function talk(){
-  unlockTTS();
   setPose(!settings.side);saveSettings();
   const t=lines[lineIdx++%lines.length];
   bubble(t);if(settings.tts)speak(t);
@@ -47,79 +46,81 @@ $('#charTap').addEventListener('click',talk);
 $('#bubble').addEventListener('click',talk);
 
 /* ---------- 音声読み上げ ---------- */
-/* iOS Safari対策:
-   - 初回はユーザー操作の中で無音の発話をしてアンロックしないと、非同期（AI返信後）のspeakが無音でブロックされる
-   - cancel()直後のspeakは発話が捨てられることがあるため、再生中だった場合だけ少し待つ
-   - 長文で一時停止したままになることがあるため、再生中は定期的にresume()する */
-let speaking=false,ttsUnlocked=false,ttsUnlocking=false,speakToken=0,ttsWarned=false;
+/* iOS Safari対策（実機で無音だったため作り直し）:
+   - 無音の「アンロック発話」はしない。空白・無音のutteranceがキュー先頭で
+     終わらず、後ろの本発話まで止まることがあるため。
+   - 発話は必ずユーザー操作（タップ）の直下で同期的に speak() する。
+     cancel() のあと setTimeout で遅らせるとジェスチャ外になり無音でブロックされる。
+   - 文ごとの onend 連鎖もしない。全チャンクを一度にキューへ入れる
+     （onend の中での speak もジェスチャ外扱いになることがある）。
+   - utterance は参照を保持する（GCで発話が消える既知の問題回避）。
+   - onstart が来なければ「出なかった」ことを画面に出す（無言で失敗しない）。 */
+let speaking=false,ttsUnlocked=false,speakToken=0,ttsWarned=false;
+const liveUtterances=new Set();
 function jaVoice(){try{return speechSynthesis.getVoices().find(v=>v.lang&&v.lang.toLowerCase().startsWith('ja'))}catch{return null}}
-if('speechSynthesis' in window){try{speechSynthesis.getVoices();speechSynthesis.addEventListener('voiceschanged',()=>{})}catch{}}
-function unlockTTS(){
-  if(ttsUnlocked||!('speechSynthesis' in window))return;
-  try{
-    speechSynthesis.resume();
-    const u=new SpeechSynthesisUtterance(' ');
-    u.lang='ja-JP';u.volume=0;const v=jaVoice();if(v)u.voice=v;
-    ttsUnlocking=true;u.onend=u.onerror=()=>{ttsUnlocked=true;ttsUnlocking=false};
-    speechSynthesis.speak(u);
-    ttsUnlocked=true;
-  }catch{}
-}
-document.addEventListener('pointerdown',unlockTTS);
-document.addEventListener('touchend',unlockTTS);
+if('speechSynthesis' in window){try{speechSynthesis.getVoices();speechSynthesis.addEventListener('voiceschanged',()=>{try{speechSynthesis.getVoices()}catch{}})}catch{}}
+function ttsSupported(){return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window}
 function speak(t,force){
-  if((!force&&!settings.tts)||!('speechSynthesis' in window))return Promise.resolve();
+  if(!ttsSupported()){if(force)notice('このブラウザは読み上げに対応していないよ。iPhoneではSafariで開いてね。');return Promise.resolve(false)}
+  if(!force&&!settings.tts)return Promise.resolve(false);
+  const text=String(t||'').replace(/\s+/g,' ').trim();
+  if(!text)return Promise.resolve(false);
   const token=++speakToken;
-  const chunks=String(t).replace(/\s+/g,' ').match(/[^。！？\n]+[。！？]?/g)||[String(t)];
+  // 長文だけ文単位に分け、全てこの場（ジェスチャ直下）でキューに入れる
+  const chunks=text.length>160?(text.match(/[^。！？\n]+[。！？]?/g)||[text]).map(c=>c.trim()).filter(Boolean):[text];
+  const vol=Math.max(0,Math.min(1,settings.voiceVolume??1));
   return new Promise(res=>{
-    let i=0,done=false;
-    const finish=()=>{if(done)return;done=true;clearInterval(keepAlive);
-      if(token===speakToken){speaking=false;updateVoiceUI()}res()};
-    const keepAlive=setInterval(()=>{try{if(speechSynthesis.paused)speechSynthesis.resume()}catch{}},4000);
-    const next=()=>{
-      if(token!==speakToken)return finish();
-      if(i>=chunks.length)return finish();
-      const chunk=chunks[i++].trim();
-      if(!chunk)return next();
-      const u=new SpeechSynthesisUtterance(chunk);
-      u.lang='ja-JP';u.rate=1.02;u.volume=settings.voiceVolume??1;
-      const v=jaVoice();if(v)u.voice=v;
-      let advanced=false;
-      const adv=()=>{if(advanced)return;advanced=true;clearTimeout(watch);next()};
-      const watch=setTimeout(()=>{try{speechSynthesis.resume()}catch{}
-        setTimeout(adv,Math.max(3000,chunk.length*300))},Math.max(6000,chunk.length*450));
-      u.onend=adv;
-      u.onerror=e=>{
-        if(e&&(e.error==='not-allowed'||e.error==='audio-busy')){
-          ttsUnlocked=false;
-          if(!ttsWarned){ttsWarned=true;notice('読み上げがブラウザにブロックされたよ。画面を一度タップしてから、もう一度試してね。')}
-        }
-        adv();
-      };
-      try{speechSynthesis.resume();speechSynthesis.speak(u)}catch{adv()}
-    };
+    let started=false,remaining=chunks.length,done=false;
+    const finish=ok=>{if(done)return;done=true;clearInterval(keepAlive);clearTimeout(noStart);
+      if(token===speakToken){speaking=false;updateVoiceUI()}res(ok)};
+    const keepAlive=setInterval(()=>{try{if(speechSynthesis.paused)speechSynthesis.resume()}catch{}},3000);
+    const noStart=setTimeout(()=>{
+      if(!started&&token===speakToken){
+        ttsUnlocked=false;
+        if(!ttsWarned){ttsWarned=true;
+          notice('声が出なかったよ。iPhoneのマナーモード（消音スイッチ）を解除して音量を上げ、吹き出し横の「読み上げ」ボタンか設定の「声を試す」をもう一度押してね。')}
+        finish(false);
+      }
+    },2500);
+    try{
+      if(speechSynthesis.speaking||speechSynthesis.pending)speechSynthesis.cancel();
+      speechSynthesis.resume();
+    }catch{}
     speaking=true;updateVoiceUI();
-    if(ttsUnlocking){next()} // アンロック発話の後ろにキューする（cancelするとアンロックが無効になる）
-    else if(speechSynthesis.speaking||speechSynthesis.pending){
-      try{speechSynthesis.cancel()}catch{}
-      setTimeout(next,90);
-    }else next();
+    for(const chunk of chunks){
+      const u=new SpeechSynthesisUtterance(chunk);
+      u.lang='ja-JP';u.rate=1;u.pitch=1;
+      u.volume=force?Math.max(vol,0.8):vol; // テスト/オン直後は音量設定が0でも聞こえるように
+      const v=jaVoice();if(v)u.voice=v;
+      liveUtterances.add(u);
+      u.onstart=()=>{started=true;ttsUnlocked=true;ttsWarned=false};
+      u.onend=()=>{liveUtterances.delete(u);if(--remaining<=0)finish(started)};
+      u.onerror=e=>{
+        liveUtterances.delete(u);
+        if(e&&(e.error==='not-allowed'||e.error==='audio-busy'))ttsUnlocked=false;
+        if(--remaining<=0)finish(started);
+      };
+      try{speechSynthesis.speak(u)}catch{liveUtterances.delete(u);if(--remaining<=0)finish(false)}
+    }
   });
 }
 function stopSpeaking(){speakToken++;try{speechSynthesis.cancel()}catch{}speaking=false;updateVoiceUI()}
+const SPEAKER_SVG='<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12"/></svg>';
+const SPEAKER_OFF_SVG='<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16 9l6 6M22 9l-6 6"/></svg>';
 function refreshVoiceToggle(){
   const b=$('#voiceToggle');
-  b.innerHTML=iconImg('music');
+  b.innerHTML=(settings.tts?SPEAKER_SVG:SPEAKER_OFF_SVG)+'<span>読み上げ</span>';
   b.classList.toggle('off',!settings.tts);
   b.setAttribute('aria-pressed',settings.tts?'true':'false');
+  b.title=settings.tts?'音声読み上げ：オン（タップでオフ）':'音声読み上げ：オフ（タップでオンにして声を出す）';
 }
 refreshVoiceToggle();
 $('#voiceToggle').addEventListener('click',()=>{
-  unlockTTS();
+  // タップ直下で同期的に発話する（iOS Safariで確実に鳴らすため）
   settings.tts=!settings.tts;saveSettings();refreshVoiceToggle();
-  if(!settings.tts)stopSpeaking();
-  bubble(settings.tts?'音声読み上げをオンにしたよ。':'音声読み上げをオフにしたよ。');
-  if(settings.tts)speak('音声読み上げをオンにしたよ。',true);
+  if(!settings.tts){stopSpeaking();bubble('音声読み上げをオフにしたよ。');return}
+  bubble('音声読み上げをオンにしたよ。');
+  speak('音声読み上げをオンにしたよ。',true);
 });
 /* ときどき話しかける（設定でオフ可） */
 setInterval(()=>{
@@ -326,7 +327,7 @@ let busy=false;
 async function send(text){
   text=(text||$('#input').value).trim();
   if(!text||busy)return;
-  unlockTTS();
+  if(settings.tts&&!ttsUnlocked)speak('考え中だよ。',true);
   busy=true;$('#input').value='';$('#send').disabled=true;
   addLog('user',text);
   const first=route(text);
@@ -1534,7 +1535,8 @@ function renderSettingsSheet(msg){
     });
     $('#ttsToggle').onclick=()=>{
       settings.tts=!settings.tts;saveSettings();refreshVoiceToggle();
-      if(!settings.tts)stopSpeaking();
+      if(settings.tts)speak('音声読み上げをオンにしたよ。',true);
+      else stopSpeaking();
       renderSettingsSheet();
     };
     $('#voiceVol').oninput=e=>{
@@ -1542,8 +1544,9 @@ function renderSettingsSheet(msg){
       $('#voiceVolPct').textContent=e.target.value+'%';
     };
     $('#voiceTest').onclick=()=>{
-      const was=settings.tts;settings.tts=true;
-      unlockTTS();speak('こんにちは、'+settings.charName+'だよ。声のテストだよ。',true).then(()=>{settings.tts=was});
+      const btn=$('#voiceTest');btn.textContent='声を出してるよ…';
+      speak('こんにちは、'+settings.charName+'だよ。声のテストだよ。聞こえたら読み上げは使えるよ。',true)
+        .then(ok=>{btn.textContent=ok?'声を試す（聞こえたね）':'声を試す（出なかったら消音解除して再タップ）'});
     };
     $('#proactiveToggle').onclick=()=>{
       settings.proactive=!settings.proactive;saveSettings();renderSettingsSheet();
