@@ -1,5 +1,5 @@
-const CACHE='homeapp-v7';
-const ASSETS=['./','./index.html','./style.css','./app.js','./icons.js','./manifest.webmanifest',
+const CACHE='homeapp-v8';
+const ASSETS=['./','./index.html','./style.css','./app.js','./icons.js','./bg.js','./manifest.webmanifest',
 './assets/bg-room.jpg','./assets/tachie-ghost-front.png','./assets/tachie-ghost-side.png',
 './icons/icon-192.png','./icons/icon-512.png','./icons/apple-touch-icon.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting()))});
