@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>ホーム画面 μ's</title>
+<meta name="theme-color" content="#2b3444">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ホーム画面">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="levelbar"><span>Lv.1 μ's</span><div class="bar"><i id="exp"></i></div><span id="stepsBadge">👣 --</span></div>
+  <header>
+    <div id="clock">--:--</div>
+    <div id="date">----</div>
+    <div id="weather">天気取得中…</div>
+  </header>
+  <div id="bubble" role="status">こんにちは。今日もよろしくね。</div>
+  <img id="tachie" src="assets/tachie-ghost-front.png" alt="幽霊娘の立ち絵">
+  <div id="chatbar">
+    <select id="provider" aria-label="AI担当">
+      <option value="auto">自動(μ's)</option>
+      <option value="desktop">Qwen思考</option>
+      <option value="mac">Qwen軽作業</option>
+      <option value="custom">外部AI</option>
+      <option value="offline">オフライン</option>
+    </select>
+    <input id="input" type="text" placeholder="話しかけて…" enterkeyhint="send" autocomplete="off">
+    <button id="mic" title="音声入力">🎤</button>
+    <button id="call" title="連続会話">📞</button>
+    <button id="send">送信</button>
+  </div>
+  <nav id="menu"></nav>
+</div>
+
+<div id="sheet" hidden>
+  <div id="sheetCard">
+    <div id="sheetHead"><h2 id="sheetTitle"></h2><button id="sheetClose">✕</button></div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
