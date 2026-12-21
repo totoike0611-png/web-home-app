@@ -401,26 +401,50 @@ $('#sheetClose').addEventListener('click',closeSheet);
 $('#sheetBg').addEventListener('click',closeSheet);
 
 async function stockPrices(){
-  const codes=[...new Set([...stockData.holdings,...stockData.candidates].map(x=>x.code).filter(Boolean))];
+  const codes=[...new Set([...stockData.holdings,...stockData.candidates].map(x=>String(x.code).trim().toUpperCase()).filter(Boolean))];
   const cache=store.get('stockPrices',{});
   const out={};let failed=false;
-  await Promise.all(codes.map(async code=>{
-    try{
-      const r=await fetch(`https://stooq.com/q/l/?s=${encodeURIComponent(code)}.jp&f=sd2t2ohlcvp&h&e=csv`);
-      const t=await r.text();
-      const lines=t.trim().split('\n');
-      const head=lines[0].split(',').map(x=>x.trim().toLowerCase());
-      const vals=(lines[1]||'').split(',');
-      const get=n=>{const i=head.indexOf(n);return i>=0?parseFloat(vals[i]):NaN};
-      const close=get('close'),prev=get('prev');
-      if(!isFinite(close))throw new Error('no price');
-      out[code]={price:close,prev:isFinite(prev)?prev:null};
-      cache[code]={...out[code],at:new Date().toISOString()};
-    }catch{
-      failed=true;
-      if(cache[code])out[code]={price:cache[code].price,prev:cache[code].prev,stale:true};
+  if(codes.length){
+    /* TradingViewスキャナーAPIはCORS対応（Originを返す）。Content-Typeをtext/plainにすると
+       プリフライトなしの単純リクエストになり、ブラウザから直接取得できる。約20分遅延。 */
+    const body=JSON.stringify({
+      symbols:{tickers:codes.map(c=>`TSE:${c}`)},
+      columns:['close','change_abs']
+    });
+    let rows=null;
+    for(let attempt=0;attempt<2&&!rows;attempt++){
+      try{
+        const ctl=new AbortController();
+        const timer=setTimeout(()=>ctl.abort(),12000);
+        const r=await fetch('https://scanner.tradingview.com/japan/scan',{
+          method:'POST',
+          headers:{'Content-Type':'text/plain;charset=UTF-8'},
+          body,signal:ctl.signal
+        });
+        clearTimeout(timer);
+        if(!r.ok)throw new Error('http '+r.status);
+        const j=await r.json();
+        if(!j||!Array.isArray(j.data))throw new Error('bad response');
+        rows=j.data;
+      }catch{rows=null}
     }
-  }));
+    const byCode={};
+    (rows||[]).forEach(row=>{
+      const code=String(row.s||'').split(':').pop();
+      const close=row.d?parseFloat(row.d[0]):NaN;
+      const changeAbs=row.d?parseFloat(row.d[1]):NaN;
+      if(code&&isFinite(close))byCode[code]={price:close,prev:isFinite(changeAbs)?close-changeAbs:null};
+    });
+    codes.forEach(code=>{
+      if(byCode[code]){
+        out[code]=byCode[code];
+        cache[code]={...byCode[code],at:new Date().toISOString()};
+      }else{
+        failed=true;
+        if(cache[code])out[code]={price:cache[code].price,prev:cache[code].prev,stale:true};
+      }
+    });
+  }
   store.set('stockPrices',cache);
   return {prices:out,failed,at:new Date()};
 }
@@ -636,7 +660,7 @@ async function renderStocksSheet(msg){
   openSheet('株価',totalsHtml+groupsHtml+`
   ${msg?`<p class="note" role="status">${esc(msg)}</p>`:''}
   <div class="sheetFoot">
-    <p class="note">${fmtClock(at)} 取得${failed?'（一部取得失敗のため前回の値）':''}<br>遅延・終値の場合があります<br>含み益が+10%を超えたらバッジで知らせます</p>
+    <p class="note">${fmtClock(at)} 取得${failed?'（一部取得失敗のため前回の値）':''}<br>約20分遅延（TradingView）・終値の場合があります<br>含み益が+10%を超えたらバッジで知らせます</p>
     <button class="pillBtn blue" id="stRefresh" aria-label="株価を更新する">↻ 更新</button>
   </div>
   <p class="sheetSubTitle">銘柄を追加する</p>
