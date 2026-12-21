@@ -1,5 +1,34 @@
 'use strict';
 const $=s=>document.querySelector(s);
+/* ---------- 画面の高さ合わせ（iPhoneで上に寄る/下に余白が出る対策） ----------
+   ホーム画面追加時(standalone)は100dvh/innerHeightがステータスバー分だけ
+   画面より短くなることがあるため、実画面の高さ(screen)まで伸ばす。
+   キーボード表示中はvisualViewportの高さに合わせて入力欄を隠さない。 */
+(function fitAppHeight(){
+  const root=document.documentElement;
+  function fit(){
+    const vv=window.visualViewport;
+    const standalone=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
+    let h=vv?vv.height:window.innerHeight;
+    let top=vv?vv.offsetTop:0;
+    const keyboard=vv&&vv.height<window.innerHeight-120;
+    if(standalone&&!keyboard){
+      const portrait=window.innerHeight>=window.innerWidth;
+      const screenH=portrait?Math.max(screen.width,screen.height):Math.min(screen.width,screen.height);
+      h=Math.max(h,window.innerHeight,screenH);
+      top=0;
+    }
+    root.style.setProperty('--app-h',Math.round(h)+'px');
+    root.style.setProperty('--app-top',Math.round(top)+'px');
+  }
+  fit();
+  window.addEventListener('resize',fit);
+  window.addEventListener('orientationchange',()=>setTimeout(fit,60));
+  if(window.visualViewport){
+    visualViewport.addEventListener('resize',fit);
+    visualViewport.addEventListener('scroll',fit);
+  }
+})();
 const store={
   get(k,d){try{const v=localStorage.getItem('homeapp:'+k);return v?JSON.parse(v):d}catch{return d}},
   set(k,v){try{localStorage.setItem('homeapp:'+k,JSON.stringify(v))}catch{}}
