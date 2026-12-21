@@ -278,6 +278,10 @@ async function fetchJson(url,opts,label){
     let j=null;try{j=JSON.parse(t)}catch{}
     if(!r.ok)throw new Error(label+' HTTP '+r.status+(j&&j.error&&j.error.message?' '+String(j.error.message).slice(0,120):''));
     return j;
+  }catch(e){
+    if(label==='Qwen'&&e&&e.name!=='AbortError'&&!/HTTP/.test(e.message||''))
+      throw new Error('接続できませんでした（'+(e.message||e)+'）。Mac/PCのBionicで「ローカルモデルAPI」画面のCORSをオンにしてサーバーを再起動し、iPhoneのTailscale接続も確認してください。');
+    throw e;
   }finally{clearTimeout(to)}
 }
 async function callOpenAICompat(base,key,model,text,label){
@@ -1482,6 +1486,7 @@ function renderSettingsSheet(msg){
       <option value="offline">オフライン</option></select></label>
     <p class="note">自動の振り分け: リサーチ/アイデア→Grok、組み立て/構成→Claude、画像/デザイン→Gemini、言い換え→Mac Qwen、考え/要約/下書き→デスクトップQwen、その他→ChatGPT。接続できない担当は、設定済みの他担当（ローカル優先）へ自動で切り替えます。</p>
     <p class="note">ローカルQwen例: http://100.x.x.x:1235（Tailscale）。httpsで公開したPWAからhttpへはブラウザがブロックするため、Tailscale Serve等でhttps化するか、ローカルhttpで開いてください。PC/Macがスリープ中・Bionic停止中は接続できません。</p>
+    <p class="note"><b>「Load failed」が出たらCORSが原因です。</b>Mac/PCのBionicを開き、「ローカルモデルAPI」（開発者）の画面で<b>CORSをオン</b>にして、サーバーを一度止めて再起動してください。その後この画面で「AI接続テスト」をもう一度押してください。iPhoneにもTailscaleアプリを入れて同じアカウントで接続しておく必要があります。Tailscale ServeのURLはポートなし（例: https://macbook-air.〜.ts.net）で入れてください。</p>
     <label>デスクトップQwen URL（思考用）<input id="sDesk" placeholder="http://100.x.x.x:1235" value="${esc(settings.desktopUrl)}"></label>
     <label>Mac Qwen URL（軽作業用）<input id="sMac" placeholder="http://100.x.x.x:1235" value="${esc(settings.macUrl)}"></label>
     <p class="note">外部AIのAPIキーはこの端末のlocalStorageに保存されます。共有端末では入れないでください。ブラウザ版の契約とは別課金です。</p>
