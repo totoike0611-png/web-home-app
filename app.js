@@ -60,7 +60,7 @@ const liveUtterances=new Set();
 function jaVoice(){try{return speechSynthesis.getVoices().find(v=>v.lang&&v.lang.toLowerCase().startsWith('ja'))}catch{return null}}
 if('speechSynthesis' in window){try{speechSynthesis.getVoices();speechSynthesis.addEventListener('voiceschanged',()=>{try{speechSynthesis.getVoices()}catch{}})}catch{}}
 function ttsSupported(){return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window}
-function speak(t,force){
+function speakDevice(t,force){
   if(!ttsSupported()){if(force)notice('このブラウザは読み上げに対応していないよ。iPhoneではSafariで開いてね。');return Promise.resolve(false)}
   if(!force&&!settings.tts)return Promise.resolve(false);
   const text=String(t||'').replace(/\s+/g,' ').trim();
@@ -104,7 +104,134 @@ function speak(t,force){
     }
   });
 }
-function stopSpeaking(){speakToken++;try{speechSynthesis.cancel()}catch{}speaking=false;updateVoiceUI()}
+function stopSpeaking(){
+  speakToken++;
+  try{speechSynthesis.cancel()}catch{}
+  if(chibiModule)chibiModule.stopChibi();
+  speaking=false;updateVoiceUI();
+}
+
+/* ---------- chibi-tts（ブラウザ内音声合成、声 mio / yamato） ---------- */
+/* 元スペースと同じ方法。chibi.js（wasm埋め込み約550KB）は設定で
+   chibi-ttsを選んだときだけ読み込み、モデル（約10MB）は初回だけ
+   Hugging Faceから取得してブラウザにキャッシュされる。
+   テキストはサーバーへ送らない。失敗したら端末の音声へ切り替える。 */
+let chibiModule=null,chibiModulePromise=null;
+let chibiReady=false,chibiFailed=false,chibiStatus='';
+let voiceCtx=null;
+function ensureVoiceCtx(){
+  // タップ直下で作って resume しておく（iPhoneの再生許可対策）。
+  // モデル読み込み（非同期）のあとでもこの文脈で再生できる。
+  try{
+    if(!voiceCtx){
+      const Ctor=window.AudioContext||window.webkitAudioContext;
+      if(!Ctor)return null;
+      voiceCtx=new Ctor();
+    }
+    if(voiceCtx.state==='suspended')void voiceCtx.resume().catch(()=>{});
+  }catch{return null}
+  return voiceCtx;
+}
+function loadChibiModule(){
+  if(chibiModule)return Promise.resolve(chibiModule);
+  if(!chibiModulePromise){
+    // 通常スクリプトとして読み込む（動的importに依存しない）
+    chibiModulePromise=new Promise((res,rej)=>{
+      const sc=document.createElement('script');
+      sc.src='chibi.js';
+      sc.onload=()=>{
+        if(window.ChibiTTS){chibiModule=window.ChibiTTS;res(chibiModule)}
+        else rej(new Error('chibi.jsを読み込めませんでした'));
+      };
+      sc.onerror=()=>rej(new Error('chibi.jsを読み込めませんでした'));
+      document.head.appendChild(sc);
+    });
+    chibiModulePromise.catch(()=>{chibiModulePromise=null});
+  }
+  return chibiModulePromise;
+}
+function setChibiStatus(t){
+  chibiStatus=t;
+  const el=$('#chibiStatus');
+  if(el)el.textContent=t;
+}
+function showVoiceToast(t){
+  const el=$('#voiceToast');
+  if(!el)return;
+  el.textContent=t||'';
+  el.hidden=!t;
+}
+async function preloadChibiVoice(){
+  ensureVoiceCtx();
+  if(chibiReady)return true;
+  setChibiStatus('chibi-ttsのモデルを読み込んでいます…（初回だけ約10MB）');
+  showVoiceToast('音声読み込み中…');
+  try{
+    const m=await loadChibiModule();
+    m.unlockChibiAudio(voiceCtx);
+    await m.preloadChibi();
+    chibiReady=true;chibiFailed=false;
+    setChibiStatus('chibi-ttsの準備ができました。声は'+settings.chibiVoice+'です。「声を試す」で確認できます。');
+    showVoiceToast('');
+    return true;
+  }catch(e){
+    chibiReady=false;chibiFailed=true;
+    setChibiStatus('chibi-ttsのモデルを読み込めませんでした（'+(e&&e.message?e.message:e)+'）。端末の音声で読み上げます。');
+    showVoiceToast('');
+    return false;
+  }
+}
+function cleanForChibi(t){
+  return String(t||'')
+    .replace(/https?:\/\/\S+/g,'')
+    .replace(/[*_`#>]/g,'')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu,'')
+    .replace(/\s+/g,' ').trim();
+}
+async function speak(t,force){
+  if(!force&&!settings.tts)return false;
+  if(settings.voiceEngine!=='chibi')return speakDevice(t,force);
+  if(force)chibiFailed=false;
+  // 音声会話中はモデル未準備なら待たずに端末の音声で読む（会話を止めない）
+  if(chibiFailed||(callMode&&!chibiReady&&!force))return speakDevice(t,force);
+  const text=cleanForChibi(t);
+  if(!text)return speakDevice(t,force);
+  ensureVoiceCtx(); // 操作直下で解錠しておく
+  const token=++speakToken;
+  try{speechSynthesis.cancel()}catch{}
+  if(chibiModule)chibiModule.stopChibi();
+  speaking=true;updateVoiceUI();
+  try{
+    const m=await loadChibiModule();
+    if(token!==speakToken)return false;
+    m.unlockChibiAudio(voiceCtx);
+    const vol=Math.max(0,Math.min(1,settings.voiceVolume??1));
+    const played=await m.speakChibi(text,settings.chibiVoice==='yamato'?'yamato':'mio',
+      force?Math.max(vol,0.8):vol,
+      ()=>{if(!chibiReady)showVoiceToast('音声読み込み中…')},
+      voiceCtx);
+    if(token!==speakToken)return false;
+    chibiReady=true;chibiFailed=false;
+    setChibiStatus('chibi-ttsの準備ができました。声は'+settings.chibiVoice+'です。');
+    showVoiceToast('');
+    speaking=false;updateVoiceUI();
+    return played;
+  }catch(e){
+    if(token!==speakToken)return false;
+    chibiReady=false;chibiFailed=true;
+    const reason=e&&e.message?e.message:String(e);
+    const msg='chibi-ttsで読み上げられなかったので端末の音声に切り替えました（'+reason+'）。';
+    setChibiStatus(msg);
+    showVoiceToast('');
+    speaking=false;updateVoiceUI();
+    notice(msg+'もう一度タップすると端末の音声で読み上げます。設定でchibi-ttsを選び直すか「声を試す」で再試行できます。');
+    return speakDevice(text,force);
+  }
+}
+/* 前回chibi-ttsを選んでいたら、最初のタップで解錠して先読みする */
+document.addEventListener('pointerdown',()=>{
+  if(settings.voiceEngine==='chibi'&&!chibiReady&&!chibiFailed)void preloadChibiVoice();
+},{once:true});
 const SPEAKER_SVG='<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12"/></svg>';
 const SPEAKER_OFF_SVG='<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16 9l6 6M22 9l-6 6"/></svg>';
 function refreshVoiceToggle(){
@@ -124,7 +251,7 @@ $('#voiceToggle').addEventListener('click',()=>{
 });
 /* ときどき話しかける（設定でオフ可） */
 setInterval(()=>{
-  if(!settings.proactive||document.hidden||speaking||!ttsUnlocked)return;
+  if(!settings.proactive||document.hidden||speaking||!(ttsUnlocked||chibiReady))return;
   const t=lines[lineIdx++%lines.length];
   bubble(t);if(settings.tts)speak(t);
 },240000);
@@ -331,7 +458,8 @@ let busy=false;
 async function send(text){
   text=(text||$('#input').value).trim();
   if(!text||busy)return;
-  if(settings.tts&&!ttsUnlocked)speak('考え中だよ。',true);
+  if(settings.tts&&settings.voiceEngine==='chibi')ensureVoiceCtx();
+  else if(settings.tts&&!ttsUnlocked)speak('考え中だよ。',true);
   busy=true;$('#input').value='';$('#send').disabled=true;
   addLog('user',text);
   const first=route(text);
@@ -403,6 +531,7 @@ $('#call').addEventListener('click',()=>{
   if(callMode){endCall();bubble('通話を終わったよ。');return}
   callMode=true;
   if(!settings.tts){settings.tts=true;saveSettings();refreshVoiceToggle()}
+  if(settings.voiceEngine==='chibi'&&!chibiReady&&!chibiFailed)void preloadChibiVoice();
   updateVoiceUI();bubble('通話中。話しかけてね。');listen();
 });
 $('#voiceEnd').addEventListener('click',()=>{endCall();bubble('通話を終わったよ。')});
@@ -1439,7 +1568,7 @@ function renderSettingsSheet(msg){
       .map(e=>`<button type="button" class="engineCard${settings.voiceEngine===e[0]?' sel':''}" data-engine="${e[0]}" aria-pressed="${settings.voiceEngine===e[0]}">
         <b>${e[1]}${settings.voiceEngine===e[0]?'（選択中）':''}</b><small>${e[2]}</small></button>`).join('')}
     ${settings.voiceEngine==='chibi'?`
-      <p class="note">Web版ではchibi-tts本体は未組み込みのため、端末の音声で読み上げます。声の選択だけ保存されます。</p>
+      <p class="note" id="chibiStatus">${esc(chibiStatus||'ブラウザの中だけで合成します。初回だけ約10MBのモデルを読み込み、次からはキャッシュを使います。読み上げるテキストはサーバーへ送りません。読み上げられないときは端末の音声に切り替えます。')}</p>
       <div class="locRow">${[['mio','mio（女性の声）'],['yamato','yamato（男性の声）']].map(v=>
         `<button type="button" class="pillBtn${settings.chibiVoice===v[0]?' on':''}" data-chibi="${v[0]}" aria-pressed="${settings.chibiVoice===v[0]}">${v[1]}</button>`).join('')}</div>
       <p><a href="https://nyosegawa.com/posts/chibi-tts-and-chibi-yomi/" target="_blank" rel="noopener">chibi-ttsの解説記事を開く</a></p>`:''}
@@ -1533,10 +1662,19 @@ function renderSettingsSheet(msg){
       }catch{$('#cityResults').innerHTML='<p class="note">検索できなかったよ。通信を確認してね。</p>'}
     };
     document.querySelectorAll('[data-engine]').forEach(b=>b.onclick=()=>{
-      settings.voiceEngine=b.dataset.engine;saveSettings();renderSettingsSheet();
+      settings.voiceEngine=b.dataset.engine;saveSettings();
+      if(settings.voiceEngine==='chibi'){
+        chibiFailed=false;
+        renderSettingsSheet();
+        void preloadChibiVoice(); // 状態は #chibiStatus にその場で反映される
+      }else{
+        stopSpeaking();renderSettingsSheet();
+      }
     });
     document.querySelectorAll('[data-chibi]').forEach(b=>b.onclick=()=>{
-      settings.chibiVoice=b.dataset.chibi;saveSettings();renderSettingsSheet();
+      settings.chibiVoice=b.dataset.chibi;saveSettings();
+      if(chibiReady)setChibiStatus('chibi-ttsの準備ができました。声は'+settings.chibiVoice+'です。「声を試す」で確認できます。');
+      renderSettingsSheet();
     });
     $('#ttsToggle').onclick=()=>{
       settings.tts=!settings.tts;saveSettings();refreshVoiceToggle();
