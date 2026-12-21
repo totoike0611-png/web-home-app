@@ -5,19 +5,24 @@ const store={
   set(k,v){try{localStorage.setItem('homeapp:'+k,JSON.stringify(v))}catch{}}
 };
 let settings=Object.assign({
-  provider:'auto',tts:true,side:false,city:'横浜',lat:35.4437,lon:139.6380,
+  provider:'auto',tts:true,side:false,city:'東京',lat:35.6762,lon:139.6503,
   desktopUrl:'',macUrl:'',customUrl:'https://api.openai.com/v1',customKey:'',customModel:'gpt-4o-mini',
+  openaiKey:'',openaiModel:'gpt-4o-mini',xaiKey:'',xaiModel:'grok-4',
+  claudeKey:'',claudeModel:'claude-sonnet-4-5',geminiKey:'',geminiModel:'gemini-2.5-flash',
   desktopModel:'qwen3.5-4b',macModel:'qwen3.5-2b',stepsGoal:8000,
-  playerName:'kei',charName:"μ's",bgmVolume:0.35,bgmMuted:false,
+  playerName:'あなた',charName:"μ's",bgmVolume:0.35,bgmMuted:false,
   tachieStyle:'ghost',tachieOutfit:'pajama',voiceEngine:'device',chibiVoice:'mio',
   voiceVolume:1,proactive:true,gmailClientId:''
 },store.get('settings',{}));
+if(settings.customKey&&!settings.openaiKey){settings.openaiKey=settings.customKey;settings.openaiModel=settings.customModel||settings.openaiModel}
+if(settings.provider==='custom')settings.provider='chatgpt';
 let log=store.get('chatlog',[]);
 let weatherText='天気はまだ取得できていません';
 let weatherData=null;
 const lines=['今日も無理しないでね。','雪の部屋、落ち着くね。','何か手伝えることはある？','水分と休憩、大事だよ。','気になる銘柄、材料を調べようか。','話しかけてくれるとうれしいな。','お茶でも飲んで、ひと息つこう。','今日の歩数、のぞいてみる？'];
 let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
+if(window.BG_ROOM)$('#bg').src=window.BG_ROOM;
 function iconImg(name){return `<img src="${ICONS[name]||''}" alt="" draggable="false">`}
 function saveSettings(){store.set('settings',settings)}
 function bubble(t){$('#bubbleText').textContent=t}
@@ -33,33 +38,75 @@ function setPose(side){
 setPose(settings.side);
 applyTachie();
 function talk(){
+  unlockTTS();
   setPose(!settings.side);saveSettings();
-  bubble(lines[lineIdx++%lines.length]);
+  const t=lines[lineIdx++%lines.length];
+  bubble(t);if(settings.tts)speak(t);
 }
 $('#charTap').addEventListener('click',talk);
 $('#bubble').addEventListener('click',talk);
 
 /* ---------- 音声読み上げ ---------- */
-let speaking=false;
-function speak(t){
-  if(!settings.tts||!('speechSynthesis' in window))return Promise.resolve();
+/* iOS Safari対策:
+   - 初回はユーザー操作の中で無音の発話をしてアンロックしないと、非同期（AI返信後）のspeakが無音でブロックされる
+   - cancel()直後のspeakは発話が捨てられることがあるため、再生中だった場合だけ少し待つ
+   - 長文で一時停止したままになることがあるため、再生中は定期的にresume()する */
+let speaking=false,ttsUnlocked=false,ttsUnlocking=false,speakToken=0,ttsWarned=false;
+function jaVoice(){try{return speechSynthesis.getVoices().find(v=>v.lang&&v.lang.toLowerCase().startsWith('ja'))}catch{return null}}
+if('speechSynthesis' in window){try{speechSynthesis.getVoices();speechSynthesis.addEventListener('voiceschanged',()=>{})}catch{}}
+function unlockTTS(){
+  if(ttsUnlocked||!('speechSynthesis' in window))return;
+  try{
+    speechSynthesis.resume();
+    const u=new SpeechSynthesisUtterance(' ');
+    u.lang='ja-JP';u.volume=0;const v=jaVoice();if(v)u.voice=v;
+    ttsUnlocking=true;u.onend=u.onerror=()=>{ttsUnlocked=true;ttsUnlocking=false};
+    speechSynthesis.speak(u);
+    ttsUnlocked=true;
+  }catch{}
+}
+document.addEventListener('pointerdown',unlockTTS);
+document.addEventListener('touchend',unlockTTS);
+function speak(t,force){
+  if((!force&&!settings.tts)||!('speechSynthesis' in window))return Promise.resolve();
+  const token=++speakToken;
+  const chunks=String(t).replace(/\s+/g,' ').match(/[^。！？\n]+[。！？]?/g)||[String(t)];
   return new Promise(res=>{
-    speechSynthesis.cancel();
-    const chunks=String(t).match(/[^。！？\n]+[。！？]?/g)||[t];
-    let i=0;speaking=true;updateVoiceUI();
+    let i=0,done=false;
+    const finish=()=>{if(done)return;done=true;clearInterval(keepAlive);
+      if(token===speakToken){speaking=false;updateVoiceUI()}res()};
+    const keepAlive=setInterval(()=>{try{if(speechSynthesis.paused)speechSynthesis.resume()}catch{}},4000);
     const next=()=>{
-      if(i>=chunks.length){speaking=false;updateVoiceUI();return res()}
-      const u=new SpeechSynthesisUtterance(chunks[i++]);
+      if(token!==speakToken)return finish();
+      if(i>=chunks.length)return finish();
+      const chunk=chunks[i++].trim();
+      if(!chunk)return next();
+      const u=new SpeechSynthesisUtterance(chunk);
       u.lang='ja-JP';u.rate=1.02;u.volume=settings.voiceVolume??1;
-      const v=speechSynthesis.getVoices().find(v=>v.lang&&v.lang.startsWith('ja'));
-      if(v)u.voice=v;
-      u.onend=next;u.onerror=next;
-      speechSynthesis.speak(u);
+      const v=jaVoice();if(v)u.voice=v;
+      let advanced=false;
+      const adv=()=>{if(advanced)return;advanced=true;clearTimeout(watch);next()};
+      const watch=setTimeout(()=>{try{speechSynthesis.resume()}catch{}
+        setTimeout(adv,Math.max(3000,chunk.length*300))},Math.max(6000,chunk.length*450));
+      u.onend=adv;
+      u.onerror=e=>{
+        if(e&&(e.error==='not-allowed'||e.error==='audio-busy')){
+          ttsUnlocked=false;
+          if(!ttsWarned){ttsWarned=true;notice('読み上げがブラウザにブロックされたよ。画面を一度タップしてから、もう一度試してね。')}
+        }
+        adv();
+      };
+      try{speechSynthesis.resume();speechSynthesis.speak(u)}catch{adv()}
     };
-    next();
+    speaking=true;updateVoiceUI();
+    if(ttsUnlocking){next()} // アンロック発話の後ろにキューする（cancelするとアンロックが無効になる）
+    else if(speechSynthesis.speaking||speechSynthesis.pending){
+      try{speechSynthesis.cancel()}catch{}
+      setTimeout(next,90);
+    }else next();
   });
 }
-function stopSpeaking(){try{speechSynthesis.cancel()}catch{}speaking=false;updateVoiceUI()}
+function stopSpeaking(){speakToken++;try{speechSynthesis.cancel()}catch{}speaking=false;updateVoiceUI()}
 function refreshVoiceToggle(){
   const b=$('#voiceToggle');
   b.innerHTML=iconImg('music');
@@ -68,14 +115,15 @@ function refreshVoiceToggle(){
 }
 refreshVoiceToggle();
 $('#voiceToggle').addEventListener('click',()=>{
+  unlockTTS();
   settings.tts=!settings.tts;saveSettings();refreshVoiceToggle();
   if(!settings.tts)stopSpeaking();
   bubble(settings.tts?'音声読み上げをオンにしたよ。':'音声読み上げをオフにしたよ。');
+  if(settings.tts)speak('音声読み上げをオンにしたよ。',true);
 });
-
 /* ときどき話しかける（設定でオフ可） */
 setInterval(()=>{
-  if(!settings.proactive||document.hidden||speaking)return;
+  if(!settings.proactive||document.hidden||speaking||!ttsUnlocked)return;
   const t=lines[lineIdx++%lines.length];
   bubble(t);if(settings.tts)speak(t);
 },240000);
@@ -106,7 +154,7 @@ function tick(){
     'linear-gradient(180deg,rgba(120,160,255,.08),transparent 40%,rgba(10,10,35,.18))';
 }
 setInterval(tick,1000);tick();
-$('#playerName').textContent=settings.playerName||'kei';
+$('#playerName').textContent=settings.playerName||'あなた';
 $('#bubbleName').textContent=settings.charName||"μ's";
 
 /* ---------- 天気 ---------- */
@@ -200,71 +248,101 @@ function offlineReply(text){
   if(/ありがとう/.test(text))return 'どういたしまして。';
   return '今はAIに接続できていないよ。設定でローカルQwenのURLを入れると、会話・要約・下書きができるようになるよ。';
 }
+const AI_NAMES={desktop:'Qwen思考',mac:'Qwen軽作業',chatgpt:'ChatGPT',grok:'Grok',claude:'Claude',gemini:'Gemini',offline:'オフライン'};
+function aiConfigured(p){
+  return {desktop:!!settings.desktopUrl,mac:!!settings.macUrl,chatgpt:!!settings.openaiKey,
+    grok:!!settings.xaiKey,claude:!!settings.claudeKey,gemini:!!settings.geminiKey,offline:true}[p];
+}
 function route(text){
   if(settings.provider!=='auto')return settings.provider;
-  if(/言い換え|短く|整えて/.test(text))return settings.macUrl?'mac':'desktop';
-  if(/考え|要約|下書き|案|相談|組み立て/.test(text))return 'desktop';
-  if(settings.desktopUrl)return 'desktop';
-  if(settings.macUrl)return 'mac';
-  if(settings.customKey)return 'custom';
+  const want=(p,fb)=>aiConfigured(p)?p:fb;
+  if(/言い換え|短く|整えて|誤字/.test(text))return want('mac','desktop');
+  if(/リサーチ|アイデア|調べ|最新|ニュース|話題|流行/.test(text))return want('grok',want('chatgpt','desktop'));
+  if(/画像|絵|デザイン|クリエイティブ|ロゴ|イラスト/.test(text))return want('gemini',want('chatgpt','desktop'));
+  if(/組み立て|構成|設計|計画を立て|文章を考え/.test(text))return want('claude',want('desktop','chatgpt'));
+  if(/考え|要約|下書き|相談|案を/.test(text))return want('desktop',want('claude','chatgpt'));
+  if(aiConfigured('chatgpt'))return 'chatgpt';
+  if(aiConfigured('desktop'))return 'desktop';
+  if(aiConfigured('mac'))return 'mac';
+  for(const p of ['grok','claude','gemini'])if(aiConfigured(p))return p;
   return 'offline';
+}
+function aiHistory(){return log.slice(-12).map(m=>({role:m.role==='user'?'user':'assistant',content:m.text}))}
+const SYS="あなたはμ's。短く率直な日本語で答えてください。";
+async function fetchJson(url,opts,label){
+  const ctrl=new AbortController();const to=setTimeout(()=>ctrl.abort(),90000);
+  try{
+    const r=await fetch(url,{...opts,signal:ctrl.signal});
+    const t=await r.text();
+    let j=null;try{j=JSON.parse(t)}catch{}
+    if(!r.ok)throw new Error(label+' HTTP '+r.status+(j&&j.error&&j.error.message?' '+String(j.error.message).slice(0,120):''));
+    return j;
+  }finally{clearTimeout(to)}
+}
+async function callOpenAICompat(base,key,model,text,label){
+  const j=await fetchJson(base.replace(/\/$/,'')+'/chat/completions',{method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},
+    body:JSON.stringify({model,messages:[{role:'system',content:SYS},...aiHistory(),{role:'user',content:text}]})},label);
+  return (j.choices?.[0]?.message?.content||'').trim();
+}
+async function callClaude(text){
+  const j=await fetchJson('https://api.anthropic.com/v1/messages',{method:'POST',
+    headers:{'Content-Type':'application/json','x-api-key':settings.claudeKey,
+      'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:settings.claudeModel,max_tokens:1024,system:SYS,messages:[...aiHistory(),{role:'user',content:text}]})},'Claude');
+  return (j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('').trim();
+}
+async function callGemini(text){
+  const contents=aiHistory().map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.content}]}));
+  contents.push({role:'user',parts:[{text}]});
+  const j=await fetchJson('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(settings.geminiModel)+':generateContent',
+    {method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':settings.geminiKey},
+     body:JSON.stringify({systemInstruction:{parts:[{text:SYS}]},contents})},'Gemini');
+  return (j.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
 }
 async function callQwen(base,model,think,text){
   base=base.replace(/\/$/,'');
-  const history=log.slice(-12).map(m=>({role:m.role==='user'?'user':'assistant',content:m.text}));
   try{
-    const r=await fetch(base+'/api/v1/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({model,input:text,reasoning:think?'on':'off',store:false,context_length:8192})});
-    if(r.ok){
-      const j=await r.json();
-      const out=(j.output||[]).filter(o=>o.type==='message').map(o=>o.content).join('')||j.output_text||'';
-      if(out)return out.replace(/<think>[\s\S]*?<\/think>/g,'').trim();
-    }
-  }catch(e){/* fall through */}
-  const r=await fetch(base+'/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({model,messages:[{role:'system',content:"あなたはμ's。短く率直な日本語で答えてください。"},...history,{role:'user',content:text}]})});
-  if(!r.ok)throw new Error('Qwen HTTP '+r.status);
-  const j=await r.json();
+    const j=await fetchJson(base+'/api/v1/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({model,input:text,reasoning:think?'on':'off',store:false,context_length:8192})},'Qwen');
+    const out=(j.output||[]).filter(o=>o.type==='message').map(o=>o.content).join('')||j.output_text||'';
+    if(out)return out.replace(/<think>[\s\S]*?<\/think>/g,'').trim();
+  }catch(e){/* OpenAI互換へフォールバック */}
+  const j=await fetchJson(base+'/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model,messages:[{role:'system',content:SYS},...aiHistory(),{role:'user',content:text}]})},'Qwen');
   return (j.choices?.[0]?.message?.content||'').replace(/<think>[\s\S]*?<\/think>/g,'').trim();
 }
-async function callCustom(text){
-  const base=settings.customUrl.replace(/\/$/,'');
-  const history=log.slice(-12).map(m=>({role:m.role==='user'?'user':'assistant',content:m.text}));
-  const r=await fetch(base+'/chat/completions',{method:'POST',
-    headers:{'Content-Type':'application/json','Authorization':'Bearer '+settings.customKey},
-    body:JSON.stringify({model:settings.customModel,messages:[{role:'system',content:"あなたはμ's。短く率直な日本語で答えてください。"},...history,{role:'user',content:text}]})});
-  if(!r.ok)throw new Error('外部AI HTTP '+r.status);
-  const j=await r.json();
-  return (j.choices?.[0]?.message?.content||'').trim();
+async function callProvider(p,text){
+  if(!aiConfigured(p))throw new Error(AI_NAMES[p]+'未設定');
+  if(p==='desktop')return callQwen(settings.desktopUrl,settings.desktopModel,true,text);
+  if(p==='mac')return callQwen(settings.macUrl,settings.macModel,false,text);
+  if(p==='chatgpt')return callOpenAICompat('https://api.openai.com/v1',settings.openaiKey,settings.openaiModel,text,'ChatGPT');
+  if(p==='grok')return callOpenAICompat('https://api.x.ai/v1',settings.xaiKey,settings.xaiModel,text,'Grok');
+  if(p==='claude')return callClaude(text);
+  if(p==='gemini')return callGemini(text);
+  return offlineReply(text);
 }
 let busy=false;
 async function send(text){
   text=(text||$('#input').value).trim();
   if(!text||busy)return;
+  unlockTTS();
   busy=true;$('#input').value='';$('#send').disabled=true;
   addLog('user',text);
-  const p=route(text);
-  const names={desktop:'Qwen思考',mac:'Qwen軽作業',custom:'外部AI',offline:'オフライン'};
+  const first=route(text);
   setPose(true);
-  bubble(names[p]+'に振りました。考え中…');
+  bubble(AI_NAMES[first]+'に振りました。考え中…');
   updateVoiceUI();
-  let reply;
-  try{
-    if(p==='desktop'){
-      if(!settings.desktopUrl)throw new Error('デスクトップQwen未設定');
-      reply=await callQwen(settings.desktopUrl,settings.desktopModel,true,text);
-    }else if(p==='mac'){
-      if(!settings.macUrl)throw new Error('Mac Qwen未設定');
-      reply=await callQwen(settings.macUrl,settings.macModel,false,text);
-    }else if(p==='custom'){
-      if(!settings.customKey)throw new Error('外部AIキー未設定');
-      reply=await callCustom(text);
-    }else reply=offlineReply(text);
-    if(!reply)reply=offlineReply(text);
-  }catch(e){
-    reply=offlineReply(text)+'\n（接続できませんでした: '+e.message+'）';
+  // 失敗時は設定済みの他担当へ順にフォールバック（ローカル優先で個人情報を外に出しにくく）
+  const order=[first,...['desktop','mac','chatgpt','grok','claude','gemini'].filter(p=>p!==first&&aiConfigured(p))];
+  let reply='',used=first,lastErr=null;
+  for(const p of order){
+    try{reply=await callProvider(p,text);if(reply){used=p;break}lastErr=new Error(AI_NAMES[p]+'の返事が空でした')}
+    catch(e){lastErr=e}
   }
-  addLog('assistant',reply,names[p]);
+  if(!reply){used='offline';reply=offlineReply(text)+(lastErr?'\n（接続できませんでした: '+lastErr.message+'）':'')}
+  else if(used!==first)reply+='\n（'+AI_NAMES[first]+'に接続できなかったので'+AI_NAMES[used]+'が答えたよ）';
+  addLog('assistant',reply,AI_NAMES[used]);
   setPose(false);
   bubble(reply);
   busy=false;$('#send').disabled=false;
@@ -372,10 +450,10 @@ function sideBtn(label,icon,action,href){
 $('#leftNav').innerHTML=
   sideBtn('カレンダー','calendar','calendar')+
   sideBtn('X','twitter','sns')+
-  sideBtn('Instagram','camera',null,'https://www.instagram.com/orafol202/')+
+  sideBtn('Instagram','camera',null,'https://www.instagram.com/')+
   sideBtn('BGM','music','bgm');
 $('#rightNav').innerHTML=
-  sideBtn('Threads','whatsapp',null,'https://www.threads.net/@orafol202')+
+  sideBtn('Threads','whatsapp',null,'https://www.threads.net/')+
   sideBtn('メール','mail','mail')+
   sideBtn('音楽','spotify','music')+
   sideBtn('お知らせ','clock','notice');
@@ -1396,19 +1474,28 @@ function renderSettingsSheet(msg){
     </form>
     <p class="sheetSubTitle">Web版の連携（AI・Gmail）</p>
     <label>AI担当 <select id="sProvider">
-      <option value="auto">自動(μ's)</option><option value="desktop">Qwen思考</option>
-      <option value="mac">Qwen軽作業</option><option value="custom">外部AI</option>
+      <option value="auto">自動(μ's・担当表で振り分け)</option><option value="desktop">Qwen思考（デスクトップ）</option>
+      <option value="mac">Qwen軽作業（Mac）</option><option value="chatgpt">ChatGPT</option>
+      <option value="grok">Grok（リサーチ・アイデア）</option><option value="claude">Claude（考える・組み立て）</option>
+      <option value="gemini">Gemini（クリエイティブ）</option>
       <option value="offline">オフライン</option></select></label>
+    <p class="note">自動の振り分け: リサーチ/アイデア→Grok、組み立て/構成→Claude、画像/デザイン→Gemini、言い換え→Mac Qwen、考え/要約/下書き→デスクトップQwen、その他→ChatGPT。接続できない担当は、設定済みの他担当（ローカル優先）へ自動で切り替えます。</p>
     <p class="note">ローカルQwen例: http://100.x.x.x:1235（Tailscale）。httpsで公開したPWAからhttpへはブラウザがブロックするため、Tailscale Serve等でhttps化するか、ローカルhttpで開いてください。PC/Macがスリープ中・Bionic停止中は接続できません。</p>
     <label>デスクトップQwen URL（思考用）<input id="sDesk" placeholder="http://100.x.x.x:1235" value="${esc(settings.desktopUrl)}"></label>
     <label>Mac Qwen URL（軽作業用）<input id="sMac" placeholder="http://100.x.x.x:1235" value="${esc(settings.macUrl)}"></label>
     <p class="note">外部AIのAPIキーはこの端末のlocalStorageに保存されます。共有端末では入れないでください。ブラウザ版の契約とは別課金です。</p>
-    <label>外部AI Base URL<input id="sCustomUrl" value="${esc(settings.customUrl)}"></label>
-    <label>外部AIモデル<input id="sCustomModel" value="${esc(settings.customModel)}"></label>
-    <label>外部AI APIキー<input id="sCustomKey" type="password" value="${esc(settings.customKey)}"></label>
+    <label>ChatGPT APIキー<input id="sOpenaiKey" type="password" autocomplete="off" value="${esc(settings.openaiKey)}"></label>
+    <label>ChatGPTモデル<input id="sOpenaiModel" value="${esc(settings.openaiModel)}"></label>
+    <label>Grok APIキー<input id="sXaiKey" type="password" autocomplete="off" value="${esc(settings.xaiKey)}"></label>
+    <label>Grokモデル<input id="sXaiModel" value="${esc(settings.xaiModel)}"></label>
+    <label>Claude APIキー<input id="sClaudeKey" type="password" autocomplete="off" value="${esc(settings.claudeKey)}"></label>
+    <label>Claudeモデル<input id="sClaudeModel" value="${esc(settings.claudeModel)}"></label>
+    <label>Gemini APIキー<input id="sGeminiKey" type="password" autocomplete="off" value="${esc(settings.geminiKey)}"></label>
+    <label>Geminiモデル<input id="sGeminiModel" value="${esc(settings.geminiModel)}"></label>
+    <p class="note">モデル名は各社の提供状況で変わることがあります。接続テストでエラーになる場合はモデル名を確認してください。</p>
     <label>Gmail OAuthクライアントID<input id="sGmailId" placeholder="xxxx.apps.googleusercontent.com" value="${esc(settings.gmailClientId||'')}"></label>
     <button class="act" id="webSave" type="button">連携設定を保存</button>
-    <button class="act sub" id="sTest" type="button">Qwen接続テスト</button>
+    <button class="act sub" id="sTest" type="button">AI接続テスト（設定済み全て）</button>
     <p id="sMsg" class="note"></p>
     <p class="sheetSubTitle">iPhoneホーム画面に追加</p>
     <p>Safariで開く → 共有ボタン →「ホーム画面に追加」→ 追加。</p>`);
@@ -1456,7 +1543,7 @@ function renderSettingsSheet(msg){
     };
     $('#voiceTest').onclick=()=>{
       const was=settings.tts;settings.tts=true;
-      speak('こんにちは、'+settings.charName+'だよ。声のテストだよ。').then(()=>{settings.tts=was});
+      unlockTTS();speak('こんにちは、'+settings.charName+'だよ。声のテストだよ。',true).then(()=>{settings.tts=was});
     };
     $('#proactiveToggle').onclick=()=>{
       settings.proactive=!settings.proactive;saveSettings();renderSettingsSheet();
@@ -1499,19 +1586,27 @@ function renderSettingsSheet(msg){
     $('#webSave').onclick=()=>{
       settings.provider=$('#sProvider').value;
       settings.desktopUrl=$('#sDesk').value.trim();settings.macUrl=$('#sMac').value.trim();
-      settings.customUrl=$('#sCustomUrl').value.trim();settings.customModel=$('#sCustomModel').value.trim();
-      settings.customKey=$('#sCustomKey').value.trim();
+      settings.openaiKey=$('#sOpenaiKey').value.trim();settings.openaiModel=$('#sOpenaiModel').value.trim()||'gpt-4o-mini';
+      settings.xaiKey=$('#sXaiKey').value.trim();settings.xaiModel=$('#sXaiModel').value.trim()||'grok-4';
+      settings.claudeKey=$('#sClaudeKey').value.trim();settings.claudeModel=$('#sClaudeModel').value.trim()||'claude-sonnet-4-5';
+      settings.geminiKey=$('#sGeminiKey').value.trim();settings.geminiModel=$('#sGeminiModel').value.trim()||'gemini-2.5-flash';
       settings.gmailClientId=$('#sGmailId').value.trim();
       saveSettings();$('#sMsg').textContent='保存しました。';
     };
     $('#sTest').onclick=async()=>{
+      $('#webSave').click();
       $('#sMsg').textContent='接続テスト中…';
-      try{
-        const base=($('#sDesk').value||$('#sMac').value).trim().replace(/\/$/,'');
-        if(!base)throw new Error('URL未入力');
-        const r=await fetch(base+'/v1/models');
-        $('#sMsg').textContent=r.ok?'接続できました。':'HTTP '+r.status;
-      }catch(e){$('#sMsg').textContent='接続できません: '+e.message+'（https→httpブロック、CORS、Bionic停止、スリープを確認）'}
+      const tests=[];
+      const t=(name,fn)=>tests.push(fn().then(()=>'✅ '+name).catch(e=>'❌ '+name+': '+e.message));
+      if(settings.desktopUrl)t('デスクトップQwen',async()=>{await fetchJson(settings.desktopUrl.replace(/\/$/,'')+'/v1/models',{},'Qwen')});
+      if(settings.macUrl)t('Mac Qwen',async()=>{await fetchJson(settings.macUrl.replace(/\/$/,'')+'/v1/models',{},'Qwen')});
+      if(settings.openaiKey)t('ChatGPT',async()=>{await fetchJson('https://api.openai.com/v1/models',{headers:{'Authorization':'Bearer '+settings.openaiKey}},'ChatGPT')});
+      if(settings.xaiKey)t('Grok',async()=>{await fetchJson('https://api.x.ai/v1/models',{headers:{'Authorization':'Bearer '+settings.xaiKey}},'Grok')});
+      if(settings.claudeKey)t('Claude',async()=>{await fetchJson('https://api.anthropic.com/v1/models',{headers:{'x-api-key':settings.claudeKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'}},'Claude')});
+      if(settings.geminiKey)t('Gemini',async()=>{await fetchJson('https://generativelanguage.googleapis.com/v1beta/models',{headers:{'x-goog-api-key':settings.geminiKey}},'Gemini')});
+      if(!tests.length){$('#sMsg').textContent='まだ何も設定されていません。';return}
+      const rs=await Promise.all(tests);
+      $('#sMsg').innerHTML=rs.map(esc).join('<br>');
     };
   }
   document.querySelectorAll('[data-settab]').forEach(b=>b.onclick=()=>{
