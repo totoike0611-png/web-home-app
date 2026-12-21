@@ -1,5 +1,6 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif;background:#0d2b4d;color:#16324f}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;font-family:"Hiragino Maru Gothic ProN","Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif;background:#0d2b4d;color:#16324f}
+body{position:fixed;inset:0;width:100%}
 button{font-family:inherit;appearance:none;-webkit-appearance:none;background:none;border:0;cursor:pointer;color:inherit}
 button:active{transform:scale(.95)}
 img{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
@@ -10,7 +11,9 @@ img{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 .sheet-up{animation:sheetUp .28s ease-out}
 @keyframes waveBar{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
 
-#app{position:relative;margin:0 auto;height:100dvh;width:100%;max-width:520px;overflow:hidden;display:flex;flex-direction:column;background:linear-gradient(180deg,#1e7fe0,#3fa9f5 45%,#8fd4ff 78%,#cdeeff);box-shadow:0 0 60px rgba(0,0,0,.5)}
+/* iPhoneのホーム画面追加時(standalone)は100dvhが画面より短くなり下に余白が出るため、
+   JSが実画面高さを--app-hに入れる。JS無効時は100dvhにフォールバック */
+#app{position:fixed;top:var(--app-top,0px);left:0;right:0;margin:0 auto;height:100dvh;height:var(--app-h,100dvh);width:100%;max-width:520px;overflow:hidden;display:flex;flex-direction:column;background:linear-gradient(180deg,#1e7fe0,#3fa9f5 45%,#8fd4ff 78%,#cdeeff);box-shadow:0 0 60px rgba(0,0,0,.5)}
 #bg{position:absolute;inset:0;height:100%;width:100%;object-fit:cover;object-position:50% 30%;filter:brightness(1.1);pointer-events:none}
 #bgShade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(30,110,210,.10),transparent 30%,transparent 62%,rgba(20,70,150,.20));pointer-events:none}
 #tachieWrap{position:absolute;left:-14%;top:18%;width:127%;aspect-ratio:2/3;pointer-events:none}
