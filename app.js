@@ -117,28 +117,40 @@ function weatherSvg(kind){
 }
 async function loadWeather(){
   try{
-    const u=`https://api.open-meteo.com/v1/forecast?latitude=${settings.lat}&longitude=${settings.lon}&current=temperature_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTokyo`;
+    const u=`https://api.open-meteo.com/v1/forecast?latitude=${settings.lat}&longitude=${settings.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTokyo&forecast_days=7`;
     const j=await(await fetch(u)).json();
-    const c=j.current,d=j.daily;
-    const [label,icon]=WMO[c.weather_code]||['','cloud'];
+    const c=j.current,d=j.daily,h=j.hourly;
+    const [label,icon]=WMO[c.weather_code]||['', 'cloud'];
+    const nowIdx=Math.max(0,h.time.findIndex(t=>new Date(t)>=new Date(c.time)));
+    const hourly=h.time.slice(nowIdx,nowIdx+24).map((t,i)=>{
+      const k=nowIdx+i;const [lb,ic]=WMO[h.weather_code[k]]||['','cloud'];
+      return {time:t,temp:Math.round(h.temperature_2m[k]),label:lb,icon:ic,precip:h.precipitation_probability?h.precipitation_probability[k]:null};
+    });
+    const days=d.time.map((date,i)=>{
+      const [lb,ic]=WMO[d.weather_code[i]]||['','cloud'];
+      return {date,label:lb,icon:ic,hi:Math.round(d.temperature_2m_max[i]),lo:Math.round(d.temperature_2m_min[i]),precip:d.precipitation_probability_max?d.precipitation_probability_max[i]:null};
+    });
     weatherData={label,icon,temp:Math.round(c.temperature_2m),
-      hi:Math.round(d.temperature_2m_max[0]),lo:Math.round(d.temperature_2m_min[0]),
-      precip:d.precipitation_probability_max[0],wind:(c.wind_speed_10m/3.6).toFixed(1)};
+      apparent:Math.round(c.apparent_temperature),humidity:Math.round(c.relative_humidity_2m),
+      hi:days[0].hi,lo:days[0].lo,precip:days[0].precip,
+      wind:(c.wind_speed_10m/3.6).toFixed(1),hourly,days,fetchedAt:new Date().toISOString()};
     weatherText=`${settings.city} ${label} ${weatherData.temp}℃（${weatherData.lo}〜${weatherData.hi}℃）降水確率${weatherData.precip??'-'}% 風${weatherData.wind}m/s`;
     $('#weatherCity').textContent=settings.city;
     $('#weatherMain').textContent=`${label} ${weatherData.temp}℃`;
     $('#weatherIcon').innerHTML=weatherSvg(icon);
+    return true;
   }catch{
     weatherText='天気を取得できませんでした';
     $('#weatherMain').textContent='取得できません';
     $('#weatherIcon').innerHTML=weatherSvg('cloud');
+    return false;
   }
 }
 $('#weatherIcon').innerHTML=weatherSvg('cloud');
 loadWeather();setInterval(loadWeather,30*60*1000);
 
 /* ---------- 歩数 ---------- */
-function todaySteps(){const k=new Date().toISOString().slice(0,10);return store.get('steps',{})[k]||0}
+function todaySteps(){return store.get('steps',{})[localDateKey(new Date())]||0}
 function refreshSteps(){
   const s=todaySteps();
   $('#stepsBadge').textContent=s?s.toLocaleString()+' 歩':'— 歩';
@@ -365,75 +377,348 @@ $('#dock').innerHTML=dockItems.map(d=>
   `<button class="dockBtn${d[0]==='home'?' active':''}" data-act="${d[0]}" aria-label="${d[2]}"><span class="ic">${iconImg(d[1])}</span><span class="lb">${d[2]}</span></button>`
 ).join('');
 
-const holdings=[
- JSON.parse(localStorage.getItem('holdings')||'[]')
-];
-const candidates=[['古河電気工業',5801],['村田製作所',6981],['任天堂',7974],['富山銀行',8365]];
+/* 保有・候補はこの端末のlocalStorageだけに保存（公開コードに入れない） */
+function loadStocks(){
+  let d=store.get('stocks',null);
+  if(!d){
+    let legacy=[];
+    try{legacy=JSON.parse(localStorage.getItem('holdings')||'[]')}catch{}
+    const holdings=(Array.isArray(legacy)?legacy:[]).map(h=>Array.isArray(h)
+      ?{name:h[0]||'',code:String(h[1]||''),shares:+h[2]||null,cost:+h[3]||null}
+      :{name:h.name||'',code:String(h.code||''),shares:+h.shares||null,cost:+h.cost||null}
+    ).filter(h=>h.code);
+    d={holdings,candidates:[]};
+    store.set('stocks',d);
+  }
+  d.holdings=d.holdings||[];d.candidates=d.candidates||[];
+  return d;
+}
+let stockData=loadStocks();
+function saveStocks(){store.set('stocks',stockData)}
 function openSheet(title,html){$('#sheetTitle').textContent=title;$('#sheetBody').innerHTML=html;$('#sheet').hidden=false}
 function closeSheet(){$('#sheet').hidden=true}
 $('#sheetClose').addEventListener('click',closeSheet);
 $('#sheetBg').addEventListener('click',closeSheet);
 
 async function stockPrices(){
-  const codes=[...holdings.map(h=>h[1]),...candidates.map(c=>c[1])];
-  const out={};
+  const codes=[...new Set([...stockData.holdings,...stockData.candidates].map(x=>x.code).filter(Boolean))];
+  const cache=store.get('stockPrices',{});
+  const out={};let failed=false;
   await Promise.all(codes.map(async code=>{
     try{
-      const r=await fetch(`https://stooq.com/q/l/?s=${code}.jp&f=sd2t2ohlcv&h&e=csv`);
+      const r=await fetch(`https://stooq.com/q/l/?s=${encodeURIComponent(code)}.jp&f=sd2t2ohlcvp&h&e=csv`);
       const t=await r.text();
-      const line=t.trim().split('\n')[1];
-      if(line)out[code]=parseFloat(line.split(',')[6]);
-    }catch{}
+      const lines=t.trim().split('\n');
+      const head=lines[0].split(',').map(x=>x.trim().toLowerCase());
+      const vals=(lines[1]||'').split(',');
+      const get=n=>{const i=head.indexOf(n);return i>=0?parseFloat(vals[i]):NaN};
+      const close=get('close'),prev=get('prev');
+      if(!isFinite(close))throw new Error('no price');
+      out[code]={price:close,prev:isFinite(prev)?prev:null};
+      cache[code]={...out[code],at:new Date().toISOString()};
+    }catch{
+      failed=true;
+      if(cache[code])out[code]={price:cache[code].price,prev:cache[code].prev,stale:true};
+    }
   }));
-  return out;
+  store.set('stockPrices',cache);
+  return {prices:out,failed,at:new Date()};
 }
-const sheets={
-  weather(){
-    const w=weatherData;
-    openSheet('天気',w?`<p><b>${esc(settings.city)}　${w.label}　${w.temp}℃</b></p>
-      <table><tr><td>最高 / 最低</td><td>${w.hi}℃ / ${w.lo}℃</td></tr>
-      <tr><td>降水確率</td><td>${w.precip??'-'}%</td></tr>
-      <tr><td>風速</td><td>${w.wind} m/s</td></tr></table>
-      <button class="act" id="wRefresh">更新</button>`
-      :'<p>天気を取得できませんでした。</p><button class="act" id="wRefresh">再取得</button>');
-    $('#wRefresh').onclick=async()=>{await loadWeather();sheets.weather()};
-  },
-  health(){
-    const s=todaySteps(),goal=settings.stepsGoal;
-    const all=store.get('steps',{});
-    const days=[...Array(7)].map((_,i)=>{
-      const d=new Date();d.setDate(d.getDate()-(6-i));
-      const k=d.toISOString().slice(0,10);
-      return `<tr><td>${d.getMonth()+1}/${d.getDate()}（${'日月火水木金土'[d.getDay()]}）</td><td>${(all[k]||0).toLocaleString()}歩</td></tr>`;
+const yen=n=>`${Math.round(n).toLocaleString()}円`;
+const signedYen=n=>`${n>0?'+':n<0?'-':'±'}${Math.abs(Math.round(n)).toLocaleString()}円`;
+const signedPct=n=>`${n>0?'+':n<0?'-':'±'}${Math.abs(n).toFixed(1)}%`;
+const profitColor=n=>n==null||n===0?'#5b7a99':n>0?'#e0245e':'#1d7fd1';
+/* ---------- 天気シート（元画面と同様：現在/時間別/週間/都市切替） ---------- */
+const CITY_PRESETS=[['東京',35.6762,139.6503],['横浜',35.4437,139.638],['大阪',34.6937,135.5023],['名古屋',35.1815,136.9066],['札幌',43.0618,141.3545],['福岡',33.5904,130.4017]];
+function fmtClock(iso){const d=new Date(iso);return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`}
+function renderWeatherSheet(msg){
+  const w=weatherData;
+  const locRow=`<div class="locRow">
+    <button class="pillBtn blue" id="wHere">📍 現在地</button>
+    ${CITY_PRESETS.map(c=>`<button class="pillBtn${settings.city===c[0]?' on':''}" data-city="${c[0]}" data-lat="${c[1]}" data-lon="${c[2]}">${c[0]}</button>`).join('')}
+  </div>
+  <form id="wSearch" class="inlineForm">
+    <input id="wQuery" placeholder="都市名で検索（例：Osaka / 京都）" aria-label="都市名">
+    <button class="pillBtn pink" type="submit">検索</button>
+  </form>
+  <div id="wResults"></div>
+  ${msg?`<p class="note" role="status">${esc(msg)}</p>`:''}`;
+  if(!w){
+    openSheet('天気',locRow+`<div class="centerBox"><p><b>天気を取得できなかったよ。</b></p>
+      <button class="act" id="wRefresh">もう一度取得する</button></div>`);
+  }else{
+    const hourly=w.hourly.map((h,i)=>{
+      const d=new Date(h.time);
+      return `<div class="hourCell"><div class="hcTime">${i===0?'今':d.getHours()+'時'}</div>
+        <div class="hcIcon">${weatherSvg(h.icon)}</div>
+        <div class="hcTemp">${h.temp}℃</div>
+        <div class="hcPrecip">${h.precip!=null?'💧'+Math.round(h.precip)+'%':'—'}</div></div>`;
     }).join('');
-    openSheet('健康',`<p>今日の歩数: <b>${s.toLocaleString()}歩</b> / 目標 ${goal.toLocaleString()}歩（${Math.min(100,Math.round(s/goal*100))}%）</p>
-    <table>${days}</table>
-    <p class="note">Web版はHealthKitに直接アクセスできないため、手入力で記録します。</p>
-    <label>今日の歩数<input id="stepsIn" type="number" value="${s}"></label>
-    <label>目標歩数<input id="goalIn" type="number" value="${goal}"></label>
-    <button class="act" id="stepsSave">保存</button>`);
-    $('#stepsSave').onclick=()=>{
-      const a=store.get('steps',{});a[new Date().toISOString().slice(0,10)]=+$('#stepsIn').value||0;
-      store.set('steps',a);settings.stepsGoal=+$('#goalIn').value||8000;saveSettings();
-      refreshSteps();sheets.health();
+    const days=w.days.map((d,i)=>{
+      const date=new Date(d.date+'T00:00:00');
+      return `<li class="dayCell"><div class="dcDate">${i===0?'今日':`${date.getMonth()+1}/${date.getDate()}（${'日月火水木金土'[date.getDay()]}）`}</div>
+        <div class="dcIcon">${weatherSvg(d.icon)}</div>
+        <div class="dcLabel">${d.label}</div>
+        <div class="dcHi">最高 ${d.hi}℃</div><div class="dcLo">最低 ${d.lo}℃</div>
+        ${d.precip!=null?`<div class="dcPrecip">降水確率 ${Math.round(d.precip)}%</div>`:''}</li>`;
+    }).join('');
+    openSheet('天気',locRow+`
+    <div class="wCard">
+      <span class="wCardIcon">${weatherSvg(w.icon)}</span>
+      <div class="wCardBody">
+        <div class="wCardCity">📍 ${esc(settings.city)}の現在の天気</div>
+        <div class="wCardMain">${w.label} ${w.temp}℃</div>
+        <div class="wCardSub">体感 ${w.apparent}℃　湿度 ${w.humidity}%　風速 ${w.wind} m/s</div>
+        <div class="wCardSub">最高 ${w.hi}℃ / 最低 ${w.lo}℃　降水確率 ${w.precip??'-'}%</div>
+      </div>
+    </div>
+    <p class="sheetSubTitle">時間ごとの予報</p>
+    <div class="hourly">${hourly}</div>
+    <p class="sheetSubTitle">週間予報</p>
+    <ul class="dayGrid">${days}</ul>
+    <div class="sheetFoot">
+      <p class="note">${fmtClock(w.fetchedAt)} 時点・Open-Meteo</p>
+      <button class="pillBtn gray" id="wRefresh" aria-label="天気を更新する">↻ 更新</button>
+    </div>`);
+  }
+  const setPlace=async(name,lat,lon)=>{
+    settings.city=name;settings.lat=+lat;settings.lon=+lon;saveSettings();
+    openSheet('天気','<p class="centerBox">天気を取得中…</p>');
+    const ok=await loadWeather();
+    renderWeatherSheet(ok?`天気の都市を${name}に変えたよ。`:'取得できなかったよ。もう一度試してね。');
+  };
+  $('#wRefresh').onclick=async e=>{
+    e.target.disabled=true;e.target.textContent='更新中…';
+    await loadWeather();renderWeatherSheet();
+  };
+  $('#wHere').onclick=()=>{
+    if(!navigator.geolocation){renderWeatherSheet('このブラウザは現在地取得に対応していないよ。');return}
+    $('#wHere').textContent='取得中…';
+    navigator.geolocation.getCurrentPosition(
+      pos=>setPlace('現在地',pos.coords.latitude,pos.coords.longitude),
+      ()=>renderWeatherSheet('現在地を取得できなかったよ。位置情報の許可を確認してね。'),
+      {timeout:10000});
+  };
+  document.querySelectorAll('[data-city]').forEach(b=>{
+    b.onclick=()=>setPlace(b.dataset.city,b.dataset.lat,b.dataset.lon);
+  });
+  $('#wSearch').onsubmit=async e=>{
+    e.preventDefault();
+    const q=$('#wQuery').value.trim();
+    if(!q){$('#wResults').innerHTML='<p class="note">都市名を入力してね（例：Osaka）。</p>';return}
+    $('#wResults').innerHTML='<p class="note">検索中…</p>';
+    try{
+      const j=await(await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=ja&format=json`)).json();
+      const rs=j.results||[];
+      if(!rs.length){$('#wResults').innerHTML='<p class="note">見つからなかったよ。ローマ字でも試してみてね。</p>';return}
+      $('#wResults').innerHTML=rs.map((r,i)=>`<button class="cityResult" data-i="${i}">📍 ${esc(r.name)} <small>${esc([r.admin1,r.country].filter(Boolean).join('・'))}</small></button>`).join('');
+      document.querySelectorAll('.cityResult').forEach(b=>{
+        b.onclick=()=>{const r=rs[+b.dataset.i];setPlace(r.name,r.latitude,r.longitude)};
+      });
+    }catch{$('#wResults').innerHTML='<p class="note">検索できなかったよ。通信を確認してね。</p>'}
+  };
+}
+
+/* ---------- 健康シート（元画面と同様：目標/進捗/7日グラフ/更新） ---------- */
+function localDateKey(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+function renderHealthSheet(msg){
+  const all=store.get('steps',{});
+  const todayKey=localDateKey(new Date());
+  const steps=all[todayKey]!=null?all[todayKey]:null;
+  const goal=settings.stepsGoal||8000;
+  const ratio=steps!=null?Math.min(steps/goal,1):0;
+  const days=[...Array(7)].map((_,i)=>{
+    const d=new Date();d.setDate(d.getDate()-(6-i));
+    const k=localDateKey(d);
+    return {date:d,key:k,steps:all[k]||0,isToday:k===todayKey};
+  });
+  const maxDay=Math.max(goal,...days.map(d=>d.steps),1);
+  const bars=days.map(d=>`<div class="barCol">
+      <span class="barVal">${d.steps>=1000?(d.steps/1000).toFixed(1)+'k':d.steps}</span>
+      <div class="bar${d.isToday?' today':''}" style="height:${Math.max(6,Math.round(d.steps/maxDay*84))}px" title="${d.key}: ${d.steps.toLocaleString()}歩"></div>
+      <span class="barDate${d.isToday?' today':''}">${d.isToday?'今日':`${d.date.getMonth()+1}/${d.date.getDate()}`}</span>
+    </div>`).join('');
+  const updated=store.get('stepsUpdatedAt',null);
+  openSheet('健康',`
+  <div class="hCard">
+    <div class="hCardTitle">👣 今日の歩数</div>
+    <div class="hCardRow"><span class="hSteps">${steps!=null?steps.toLocaleString():'—'}</span><span class="hUnit">歩</span>
+      <span class="hGoalChip">目標 ${goal.toLocaleString()} 歩</span></div>
+    <div class="goalBar" role="progressbar" aria-label="目標歩数への進捗" aria-valuenow="${steps??0}" aria-valuemin="0" aria-valuemax="${goal}">
+      <div class="goalFill" style="width:${Math.round(ratio*100)}%"></div></div>
+    <p class="hMsg">${steps==null?'まだ歩数データが届いていないよ。':steps>=goal?'目標達成！すごいね♪':`目標まであと ${(goal-steps).toLocaleString()} 歩`}</p>
+  </div>
+  <p class="sheetSubTitle">直近の歩数</p>
+  <div class="barChart" aria-label="直近7日分の歩数グラフ">${bars}</div>
+  ${msg?`<p class="note" role="status">${esc(msg)}</p>`:''}
+  <div class="sheetFoot">
+    <p class="note">${updated?fmtClock(updated)+' 更新':'未更新'}・Web版は手入力</p>
+    <button class="pillBtn pink" id="hRefresh" aria-label="歩数を更新する">↻ 歩数を更新する</button>
+  </div>
+  <form id="hManual" class="inlineForm">
+    <label>歩数を記録<input id="hDate" type="date" value="${todayKey}" max="${todayKey}"></label>
+    <input id="hStepsIn" type="number" inputmode="numeric" min="0" placeholder="歩数" value="${steps??''}" aria-label="歩数">
+    <button class="pillBtn blue" type="submit">記録</button>
+  </form>
+  <p class="note">Web版はHealthKitに直接アクセスできないため、iPhoneのヘルスケアで確認した歩数をここに入力してね。</p>
+  <form id="hGoal" class="inlineForm">
+    <label>目標歩数<input id="hGoalIn" type="number" inputmode="numeric" placeholder="${goal}" aria-label="目標歩数"></label>
+    <button class="pillBtn blue" type="submit">設定</button>
+  </form>`);
+  $('#hRefresh').onclick=()=>{refreshSteps();renderHealthSheet('歩数を更新したよ。')};
+  $('#hManual').onsubmit=e=>{
+    e.preventDefault();
+    const k=$('#hDate').value,v=Number($('#hStepsIn').value);
+    if(!k||!Number.isInteger(v)||v<0||v>200000){renderHealthSheet('歩数は0以上の数で入力してね。');return}
+    const a=store.get('steps',{});a[k]=v;store.set('steps',a);
+    store.set('stepsUpdatedAt',new Date().toISOString());
+    refreshSteps();renderHealthSheet('歩数を記録したよ♪');
+  };
+  $('#hGoal').onsubmit=e=>{
+    e.preventDefault();
+    const g=Number($('#hGoalIn').value);
+    if(!Number.isInteger(g)||g<1000||g>50000){renderHealthSheet('目標は1,000〜50,000歩の間で入力してね。');return}
+    settings.stepsGoal=g;saveSettings();renderHealthSheet('目標歩数を変えたよ♪');
+  };
+}
+
+/* ---------- 株価シート（元画面と同様：保有/候補/含み損益/編集） ---------- */
+let stockEdit=null; // {group,index} | 'add' | null
+let stockAddGroup='保有';
+async function renderStocksSheet(msg){
+  openSheet('株価','<p class="centerBox">株価を取得中…</p>');
+  const {prices,failed,at}=await stockPrices();
+  const groups=[['保有','holdings'],['候補','candidates']];
+  let totalVal=0,totalCost=0,counted=0;
+  stockData.holdings.forEach(h=>{
+    const p=prices[h.code];
+    if(p&&h.shares&&h.cost){totalVal+=p.price*h.shares;totalCost+=h.cost*h.shares;counted++}
+  });
+  const totalsHtml=counted?`<div class="totalsCard">
+    <p class="totalsLabel">保有合計（${counted}銘柄）</p>
+    <div class="totalsRow"><span class="totalsVal">${yen(totalVal)}</span>
+    <span class="totalsProfit" style="color:${profitColor(totalVal-totalCost)}">含み損益 ${signedYen(totalVal-totalCost)}（${signedPct((totalVal-totalCost)/totalCost*100)}）</span></div>
+    <p class="note">取得金額 ${yen(totalCost)}</p></div>`:'';
+  const rowHtml=(s,group,i)=>{
+    const p=prices[s.code];
+    const price=p?p.price:null;
+    const change=p&&p.prev!=null?price-p.prev:null;
+    const changePct=change!=null&&p.prev?change/p.prev*100:null;
+    const color=change>0?'#e0245e':change<0?'#1d7fd1':'#5b7a99';
+    const profit=group==='保有'&&price!=null&&s.shares&&s.cost?(price-s.cost)*s.shares:null;
+    const profitPct=profit!=null?(price-s.cost)/s.cost*100:null;
+    const editing=stockEdit&&stockEdit.group===group&&stockEdit.index===i;
+    return `<li class="stockRow${i%2?' alt':''}">
+      <div class="stockMain">
+        <div class="stockNameWrap">
+          <div class="stockName">${esc(s.name||s.code)}${profitPct!=null&&profitPct>10?'<span class="alertBadge">含み益+10%超え</span>':''}</div>
+          <div class="stockCode">${esc(s.code)}${p&&p.stale?'・前回の値':''}${!p?'・取得失敗':''}</div>
+        </div>
+        <div class="stockPriceWrap">
+          <div class="stockPrice">${price!=null?price.toLocaleString(undefined,{maximumFractionDigits:1})+'円':'—'}</div>
+          <div class="stockChange" style="color:${color}">${change!=null?`${change>0?'▲':change<0?'▼':'±'}${Math.abs(change).toLocaleString(undefined,{maximumFractionDigits:1})}円 (${change>0?'+':change<0?'-':''}${Math.abs(changePct).toFixed(2)}%)`:'前日比 —'}</div>
+        </div>
+        <button class="pillBtn gray small" data-edit="${group}:${i}">編集</button>
+      </div>
+      ${group==='保有'?(s.cost&&s.shares?`<div class="stockSub">
+          <span>取得 ${s.cost.toLocaleString()}円×${s.shares}株</span>
+          ${price!=null?`<span>評価額 ${yen(price*s.shares)}</span>`:''}
+          ${profit!=null?`<span class="stockProfit" style="color:${profitColor(profit)}">${signedYen(profit)}（${signedPct(profitPct)}）</span>`:''}
+        </div>`:'<p class="stockSub">取得単価・株数は「編集」から入力できます</p>'):''}
+      ${editing?stockFormHtml(group,s):''}
+    </li>`;
+  };
+  const groupsHtml=groups.map(([group,key])=>`<div class="stockGroup">
+    <p class="stockGroupTitle"><span class="groupBadge ${group==='保有'?'pink':'blue'}">${group}</span>${group}銘柄</p>
+    ${stockData[key].length?`<ul class="stockList">${stockData[key].map((s,i)=>rowHtml(s,group,i)).join('')}</ul>`
+      :`<p class="note">${group}銘柄はまだありません。下の「銘柄を追加する」から入れてね。保有データはこの端末の中だけに保存されます。</p>`}
+  </div>`).join('');
+  openSheet('株価',totalsHtml+groupsHtml+`
+  ${msg?`<p class="note" role="status">${esc(msg)}</p>`:''}
+  <div class="sheetFoot">
+    <p class="note">${fmtClock(at)} 取得${failed?'（一部取得失敗のため前回の値）':''}<br>遅延・終値の場合があります<br>含み益が+10%を超えたらバッジで知らせます</p>
+    <button class="pillBtn blue" id="stRefresh" aria-label="株価を更新する">↻ 更新</button>
+  </div>
+  <p class="sheetSubTitle">銘柄を追加する</p>
+  <div class="locRow">
+    ${['保有','候補'].map(g=>`<button class="pillBtn${stockAddGroup===g?' on':''}" data-addgroup="${g}">${g}に追加</button>`).join('')}
+  </div>
+  ${stockFormHtml(stockAddGroup,null,true)}`);
+  $('#stRefresh').onclick=async e=>{e.target.disabled=true;e.target.textContent='更新中…';await renderStocksSheet()};
+  document.querySelectorAll('[data-edit]').forEach(b=>{
+    b.onclick=()=>{
+      const [g,i]=b.dataset.edit.split(':');
+      stockEdit=stockEdit&&stockEdit.group===g&&stockEdit.index===+i?null:{group:g,index:+i};
+      renderStocksSheet();
     };
-  },
-  async stocks(){
-    openSheet('株価','<p>取得中…</p>');
-    const p=await stockPrices();
-    let total=0,cost=0;
-    const rows=holdings.map(h=>{
-      const price=p[h[1]];const val=price?price*h[2]:0;total+=val;cost+=h[3]*h[2];
-      const pct=price?((price-h[3])/h[3]*100):null;
-      return `<tr><td>${h[0]}<br><small>${h[1]}・${h[2]}株・取得${h[3]}円</small></td><td>${price?price.toLocaleString()+'円':'取得失敗'}</td><td>${pct===null?'-':(pct>=0?'+':'')+pct.toFixed(1)+'%'}</td></tr>`;
-    }).join('');
-    const crows=candidates.map(c=>`<tr><td>${c[0]}<br><small>${c[1]}・候補</small></td><td>${p[c[1]]?p[c[1]].toLocaleString()+'円':'取得失敗'}</td><td>-</td></tr>`).join('');
-    const diff=total-cost;
-    openSheet('株価',`<table><tr><th>銘柄</th><th>価格</th><th>含み損益</th></tr>${rows}${crows}</table>
-    <p>保有評価額 ${Math.round(total).toLocaleString()}円 / 取得金額 ${cost.toLocaleString()}円<br>
-    含み損益 <b>${diff>=0?'+':''}${Math.round(diff).toLocaleString()}円</b></p>
-    <p class="note">Stooqの遅延価格です。売買判断は証券会社の画面で確認してください。</p>`);
-  },
+  });
+  document.querySelectorAll('[data-addgroup]').forEach(b=>{
+    b.onclick=()=>{stockAddGroup=b.dataset.addgroup;renderStocksSheet()};
+  });
+  bindStockForms();
+}
+function stockFormHtml(group,s,isAdd){
+  const v=s||{name:'',code:'',shares:'',cost:''};
+  return `<form class="stockForm" data-group="${group}" data-add="${isAdd?'1':''}">
+    <div class="inlineForm">
+      <input name="code" placeholder="コード 例：7203" value="${esc(v.code)}" maxlength="4" aria-label="証券コード">
+      <input name="name" placeholder="銘柄名" value="${esc(v.name)}" aria-label="銘柄名">
+    </div>
+    ${group==='保有'?`<div class="inlineForm">
+      <label>取得単価<input name="cost" type="number" inputmode="decimal" step="any" placeholder="例：1000" value="${v.cost??''}" aria-label="取得単価（円）">円</label>
+      <label><input name="shares" type="number" inputmode="numeric" placeholder="株数" value="${v.shares??''}" aria-label="株数">株</label>
+    </div>`:''}
+    <p class="note stockFormErr" role="alert"></p>
+    <div class="locRow">
+      <button class="pillBtn pink" type="submit">${isAdd?'銘柄を追加する':'保存'}</button>
+      ${!isAdd?'<button class="pillBtn gray" type="button" data-del="1">削除</button><button class="pillBtn gray" type="button" data-cancel="1">キャンセル</button>':''}
+    </div>
+  </form>`;
+}
+function bindStockForms(){
+  document.querySelectorAll('.stockForm').forEach(form=>{
+    const group=form.dataset.group,isAdd=form.dataset.add==='1';
+    const key=group==='保有'?'holdings':'candidates';
+    const err=form.querySelector('.stockFormErr');
+    const cancel=form.querySelector('[data-cancel]');
+    if(cancel)cancel.onclick=()=>{stockEdit=null;renderStocksSheet()};
+    const del=form.querySelector('[data-del]');
+    if(del)del.onclick=()=>{
+      const removed=stockData[key][stockEdit.index];
+      stockData[key].splice(stockEdit.index,1);saveStocks();stockEdit=null;
+      renderStocksSheet(`${removed.name||removed.code}を削除したよ。`);
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const code=form.elements.namedItem('code').value.trim().toUpperCase();
+      const name=form.elements.namedItem('name').value.trim();
+      if(!/^[0-9A-Z]{4}$/.test(code)){err.textContent='証券コードは4文字で入力してね（例：7203）。';return}
+      const dup=[...stockData.holdings,...stockData.candidates]
+        .some((x,idx)=>x.code===code&&!(stockEdit&&!isAdd&&stockData[key][stockEdit.index]===x));
+      if(dup){err.textContent='その銘柄はもう入っているよ。';return}
+      const item={name:name||code,code};
+      if(group==='保有'){
+        const costEl=form.elements.namedItem('cost'),sharesEl=form.elements.namedItem('shares');
+        const cost=Number(costEl.value),shares=Number(sharesEl.value);
+        if(costEl.value||sharesEl.value){
+          if(!(cost>0)||!Number.isInteger(shares)||shares<=0){
+            err.textContent='取得単価（円）と株数を両方、正の数で入力してね。';return;
+          }
+          item.cost=cost;item.shares=shares;
+        }else{item.cost=null;item.shares=null}
+      }
+      if(isAdd)stockData[key].push(item);
+      else{stockData[key][stockEdit.index]=item;stockEdit=null}
+      saveStocks();
+      renderStocksSheet(isAdd?`${group}銘柄を追加したよ♪`:`${item.name}を保存したよ♪`);
+    };
+  });
+}
+
+const sheets={
+  weather(){renderWeatherSheet()},
+  health(){renderHealthSheet()},
+  stocks(){renderStocksSheet()},
   sns(){openSheet('X・注目トピック',`<a class="act" href="https://x.com" target="_blank" rel="noopener">Xを開く</a>
     <a class="act" href="https://www.instagram.com/orafol202/" target="_blank" rel="noopener">Instagram</a>
     <a class="act" href="https://www.threads.net/@orafol202" target="_blank" rel="noopener">Threads</a>`)},

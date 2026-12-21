@@ -1,4 +1,4 @@
-const CACHE='homeapp-v2';
+const CACHE='homeapp-v3';
 const ASSETS=['./','./index.html','./style.css','./app.js','./icons.js','./manifest.webmanifest',
 './assets/bg-room.jpg','./assets/tachie-ghost-front.png','./assets/tachie-ghost-side.png',
 './icons/icon-192.png','./icons/icon-512.png','./icons/apple-touch-icon.png'];

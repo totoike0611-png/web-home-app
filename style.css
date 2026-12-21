@@ -157,3 +157,84 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 td,th{padding:7px 4px;border-bottom:1px solid #e1e7f0;text-align:left}
 .note{color:#5b7a99;font-size:13px}
 @media (prefers-reduced-motion:reduce){.sheet-up,#wave i{animation:none}.tachie{transition:none}}
+
+/* 天気・健康・株価シート（元画面準拠） */
+.sheetSubTitle{margin:16px 0 8px;font-size:14px;font-weight:900}
+.centerBox{padding:24px 0;text-align:center;font-weight:700}
+.sheetFoot{margin-top:14px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.sheetFoot .note{margin:0;flex:1}
+.pillBtn{flex-shrink:0;border-radius:99px;padding:7px 14px;font-size:13px;font-weight:900;background:#eaf6ff;color:#16324f;border:2px solid #cfe7fa}
+.pillBtn.blue{background:#2ea6ff;color:#fff;border-color:#2ea6ff}
+.pillBtn.pink{background:#ff6b9d;color:#fff;border-color:#ff6b9d}
+.pillBtn.gray{background:#eef3f8}
+.pillBtn.on{background:#16324f;color:#fff;border-color:#16324f}
+.pillBtn.small{padding:4px 10px;font-size:12px}
+.pillBtn:disabled{opacity:.55}
+.locRow{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.inlineForm{display:flex;align-items:center;gap:8px;margin:10px 0}
+.inlineForm input{flex:1;min-width:0;width:auto;margin:0}
+.inlineForm label{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font-size:13px;font-weight:900;color:#5b7a99}
+.cityResult{display:flex;width:100%;align-items:center;gap:8px;border:2px solid #dbe7f2;border-radius:16px;padding:10px 14px;margin:6px 0;text-align:left;font-weight:900;background:#fff}
+.cityResult small{color:#5b7a99;font-weight:700}
+.wCard{display:flex;align-items:center;gap:16px;border-radius:24px;background:linear-gradient(135deg,#2ea6ff,#7fd0ff);padding:16px 20px;color:#fff;box-shadow:0 8px 20px rgba(46,166,255,.35)}
+.wCardIcon{display:block;height:64px;width:64px;flex-shrink:0}
+.wCardIcon svg{height:100%;width:100%}
+.wCardCity{font-size:13px;font-weight:900}
+.wCardMain{font-size:30px;font-weight:900;line-height:1.15}
+.wCardSub{font-size:12px;font-weight:700;color:rgba(255,255,255,.92)}
+.hourly{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}
+.hourCell{flex:0 0 62px;border:2px solid #dbe7f2;border-radius:16px;padding:8px 2px;text-align:center;background:#fff}
+.hcTime{font-size:11px;font-weight:900;color:#5b7a99}
+.hcIcon{height:36px;width:36px;margin:2px auto}
+.hcIcon svg{height:100%;width:100%}
+.hcTemp{font-size:14px;font-weight:900;font-variant-numeric:tabular-nums}
+.hcPrecip{font-size:10px;font-weight:700;color:#2ea6ff}
+.dayGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;list-style:none;margin:0;padding:0}
+.dayCell{border:2px solid #dbe7f2;border-radius:16px;background:#fff;padding:10px 2px;text-align:center}
+.dcDate{font-size:11px;font-weight:900;color:#5b7a99}
+.dcIcon{height:40px;width:40px;margin:4px auto}
+.dcIcon svg{height:100%;width:100%}
+.dcLabel{font-size:11px;font-weight:700;line-height:1.2}
+.dcHi{font-size:12px;font-weight:900;color:#ff4d6d;font-variant-numeric:tabular-nums}
+.dcLo{font-size:12px;font-weight:900;color:#2ea6ff;font-variant-numeric:tabular-nums}
+.dcPrecip{font-size:10px;font-weight:700;color:#5b7a99;white-space:nowrap}
+.hCard{border-radius:24px;background:linear-gradient(135deg,#ff6b9d,#ff8f6b);padding:16px 20px;color:#fff;box-shadow:0 8px 20px rgba(255,107,157,.35)}
+.hCardTitle{font-size:14px;font-weight:900}
+.hCardRow{margin-top:4px;display:flex;align-items:baseline;gap:8px}
+.hSteps{font-size:48px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+.hUnit{font-size:18px;font-weight:900}
+.hGoalChip{margin-left:auto;border-radius:99px;background:rgba(255,255,255,.28);padding:2px 10px;font-size:12px;font-weight:900}
+.goalBar{margin-top:12px;height:14px;overflow:hidden;border-radius:99px;background:rgba(255,255,255,.32)}
+.goalFill{height:100%;border-radius:99px;background:#fff;transition:width .7s}
+.hMsg{margin:8px 0 0;font-size:14px;font-weight:700}
+.barChart{display:flex;align-items:flex-end;gap:8px}
+.barCol{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px}
+.barVal{font-size:10px;font-weight:900;color:#5b7a99;font-variant-numeric:tabular-nums}
+.bar{width:100%;border-radius:8px 8px 0 0;background:#7fd0ff}
+.bar.today{background:linear-gradient(180deg,#ff8fb5,#ff4d7e)}
+.barDate{font-size:11px;font-weight:900;color:#5b7a99}
+.barDate.today{color:#ff4d7e}
+.totalsCard{margin-bottom:14px;border:2px solid #ffd3e2;border-radius:16px;background:#fff5f8;padding:12px 16px}
+.totalsLabel{margin:0;font-size:12px;font-weight:900;color:#5b7a99}
+.totalsRow{margin-top:4px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.totalsVal{font-size:20px;font-weight:900;font-variant-numeric:tabular-nums}
+.totalsProfit{font-size:16px;font-weight:900;font-variant-numeric:tabular-nums}
+.stockGroup{margin-bottom:16px}
+.stockGroupTitle{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:900;margin:0 0 8px}
+.groupBadge{border-radius:99px;padding:2px 10px;font-size:11px;font-weight:900;color:#fff}
+.groupBadge.pink{background:#ff6b9d}
+.groupBadge.blue{background:#2ea6ff}
+.stockList{list-style:none;margin:0;padding:0;overflow:hidden;border:2px solid #dbe7f2;border-radius:16px}
+.stockRow{padding:10px 14px;background:#fff}
+.stockRow.alt{background:#f2f8fd}
+.stockMain{display:flex;align-items:center;gap:10px}
+.stockNameWrap{flex:1;min-width:0}
+.stockName{font-size:14px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.alertBadge{margin-left:6px;border-radius:99px;background:#e0245e;padding:1px 8px;font-size:10px;font-weight:900;color:#fff;vertical-align:2px}
+.stockCode{font-size:11px;font-weight:700;color:#5b7a99}
+.stockPriceWrap{text-align:right;flex-shrink:0}
+.stockPrice{font-size:16px;font-weight:900;font-variant-numeric:tabular-nums}
+.stockChange{font-size:12px;font-weight:900;font-variant-numeric:tabular-nums}
+.stockSub{margin:6px 0 0;display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;font-weight:700;color:#5b7a99;font-variant-numeric:tabular-nums}
+.stockProfit{font-size:14px;font-weight:900}
+.stockForm{margin-top:10px;border-top:1px dashed #cfe7fa;padding-top:4px}
