@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>ホーム画面 μ's</title>
-<meta name="theme-color" content="#2b3444">
+<meta name="theme-color" content="#0d2b4d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,36 +16,104 @@
 </head>
 <body>
 <div id="app">
-  <div id="levelbar"><span>Lv.1 μ's</span><div class="bar"><i id="exp"></i></div><span id="stepsBadge">👣 --</span></div>
-  <header>
-    <div id="clock">--:--</div>
-    <div id="date">----</div>
-    <div id="weather">天気取得中…</div>
-  </header>
-  <div id="bubble" role="status">こんにちは。今日もよろしくね。</div>
-  <img id="tachie" src="assets/tachie-ghost-front.png" alt="幽霊娘の立ち絵">
-  <div id="chatbar">
-    <select id="provider" aria-label="AI担当">
-      <option value="auto">自動(μ's)</option>
-      <option value="desktop">Qwen思考</option>
-      <option value="mac">Qwen軽作業</option>
-      <option value="custom">外部AI</option>
-      <option value="offline">オフライン</option>
-    </select>
-    <input id="input" type="text" placeholder="話しかけて…" enterkeyhint="send" autocomplete="off">
-    <button id="mic" title="音声入力">🎤</button>
-    <button id="call" title="連続会話">📞</button>
-    <button id="send">送信</button>
+  <img id="bg" src="assets/bg-room.jpg" alt="" aria-hidden="true" draggable="false">
+  <div id="bgShade" aria-hidden="true"></div>
+  <div id="tachieWrap" aria-hidden="true">
+    <img id="tachieFront" class="tachie on" src="assets/tachie-ghost-front.png" alt="" draggable="false">
+    <img id="tachieSide" class="tachie" src="assets/tachie-ghost-side.png" alt="" draggable="false">
   </div>
-  <nav id="menu"></nav>
-</div>
+  <div id="tint" aria-hidden="true"></div>
 
-<div id="sheet" hidden>
-  <div id="sheetCard">
-    <div id="sheetHead"><h2 id="sheetTitle"></h2><button id="sheetClose">✕</button></div>
-    <div id="sheetBody"></div>
+  <header>
+    <div id="playerRow">
+      <div id="starTile" aria-hidden="true">★</div>
+      <div id="playerPlate" class="hand-panel">
+        <div id="playerTop"><span id="playerName">kei</span><span id="lvBadge">Lv.1</span></div>
+        <div id="expRow"><div id="expBar"><i id="exp"></i></div><span id="loginDays">通算0日</span></div>
+      </div>
+    </div>
+    <div id="headRow">
+      <div id="clockBox">
+        <div id="date">----</div>
+        <div id="clockLine"><span id="clock">--:--</span><span id="seconds">--</span></div>
+        <div id="secLine"><i id="secFill"></i></div>
+      </div>
+      <div id="headPanels">
+        <button id="weatherPanel" class="hand-panel" aria-label="天気の詳細を見る">
+          <span id="weatherIcon" aria-hidden="true"></span>
+          <span class="hpText"><small id="weatherCity">天気</small><b id="weatherMain">取得中…</b></span>
+        </button>
+        <button id="stepsPanel" class="hand-panel" aria-label="健康（今日の歩数）を見る">
+          <span id="footIcon" aria-hidden="true">👣</span>
+          <span class="hpText"><small>今日の歩数</small><b id="stepsBadge">— 歩</b></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="stage">
+    <nav id="leftNav" aria-label="左サイドメニュー"></nav>
+    <button id="charTap" aria-label="キャラクターとおしゃべりする"></button>
+    <nav id="rightNav" aria-label="右サイドメニュー"></nav>
+  </div>
+
+  <div id="bgmPanel" class="sheet-up" hidden>
+    <div class="bgmHead"><span>BGM音量</span><button id="bgmClose" aria-label="BGM音量パネルを閉じる">✕</button></div>
+    <div class="bgmRow">
+      <button id="bgmMute" aria-label="BGMのミュート切替"></button>
+      <input id="bgmVol" type="range" min="0" max="100" value="35" aria-label="BGMの音量">
+      <span id="bgmPct">35%</span>
+    </div>
+    <p id="bgmNote">画面を一度タップすると流れ始めます。</p>
+  </div>
+
+  <div id="bottom">
+    <div id="bubbleRow">
+      <button id="bubble" class="hand-panel" aria-label="セリフを変える">
+        <span id="bubbleName" class="hand-chip">μ's</span>
+        <span id="bubbleText" role="status">こんにちは。今日もよろしくね。</span>
+        <span id="bubbleTail" aria-hidden="true"></span>
+      </button>
+      <button id="voiceToggle" class="hand-tile" aria-label="音声読み上げ切替"></button>
+    </div>
+
+    <div id="chatPanel" class="sheet-up" hidden>
+      <div id="chatHead"><span>μ'sとのチャット</span><button id="chatClear">履歴を消す</button></div>
+      <div id="chatLog" aria-live="polite" aria-label="チャット履歴"></div>
+    </div>
+
+    <div id="voiceBar" class="hand-panel" hidden>
+      <span id="voiceDot" aria-hidden="true"></span>
+      <p id="voiceCaption">会話中だよ</p>
+      <button id="voiceStop" hidden>止める</button>
+      <button id="voiceEnd">終了</button>
+    </div>
+
+    <form id="chatbar" class="hand-panel">
+      <button type="button" id="chatToggle" class="hand-tile" aria-label="チャット履歴を開く"></button>
+      <input id="input" type="text" placeholder="μ'sに話しかける…" enterkeyhint="send" autocomplete="off" aria-label="μ'sへのメッセージ">
+      <button type="button" id="call" aria-label="音声通話を始める">
+        <span id="callPhone" aria-hidden="true">📞</span>
+        <span id="wave" aria-hidden="true"><i style="height:10px"></i><i style="height:16px"></i><i style="height:7px"></i><i style="height:14px"></i><i style="height:9px"></i></span>
+        <span id="callLabel">通話</span>
+      </button>
+      <button type="submit" id="send" class="hand-tile" aria-label="メッセージを送る">➤</button>
+    </form>
+
+    <nav id="dock" class="hand-panel" aria-label="メインメニュー"></nav>
+  </div>
+
+  <div id="notice" hidden><p id="noticeText"></p><button id="noticeOk">OK</button></div>
+
+  <div id="sheet" hidden>
+    <button id="sheetBg" aria-label="閉じる"></button>
+    <div id="sheetCard" class="sheet-up" role="dialog">
+      <div id="sheetHead"><h2 id="sheetTitle"></h2><button id="sheetClose" aria-label="閉じる">✕</button></div>
+      <div id="sheetBody"></div>
+    </div>
   </div>
 </div>
+<script src="icons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
