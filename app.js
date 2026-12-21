@@ -366,7 +366,7 @@ $('#dock').innerHTML=dockItems.map(d=>
 ).join('');
 
 const holdings=[
- ['三菱UFJ',8306,10,3129],['川崎重工業',7012,10,1566],['野村不動産HD',3231,4,887],['日産自動車',7201,10,279],['NTT',9432,10,170]
+ JSON.parse(localStorage.getItem('holdings')||'[]')
 ];
 const candidates=[['古河電気工業',5801],['村田製作所',6981],['任天堂',7974],['富山銀行',8365]];
 function openSheet(title,html){$('#sheetTitle').textContent=title;$('#sheetBody').innerHTML=html;$('#sheet').hidden=false}
