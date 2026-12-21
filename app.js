@@ -8,7 +8,9 @@ let settings=Object.assign({
   provider:'auto',tts:true,side:false,city:'横浜',lat:35.4437,lon:139.6380,
   desktopUrl:'',macUrl:'',customUrl:'https://api.openai.com/v1',customKey:'',customModel:'gpt-4o-mini',
   desktopModel:'qwen3.5-4b',macModel:'qwen3.5-2b',stepsGoal:8000,
-  playerName:'kei',charName:"μ's",bgmVolume:0.35,bgmMuted:false
+  playerName:'kei',charName:"μ's",bgmVolume:0.35,bgmMuted:false,
+  tachieStyle:'ghost',tachieOutfit:'pajama',voiceEngine:'device',chibiVoice:'mio',
+  voiceVolume:1,proactive:true,gmailClientId:''
 },store.get('settings',{}));
 let log=store.get('chatlog',[]);
 let weatherText='天気はまだ取得できていません';
@@ -29,6 +31,7 @@ function setPose(side){
   $('#tachieSide').classList.toggle('on',!!side);
 }
 setPose(settings.side);
+applyTachie();
 function talk(){
   setPose(!settings.side);saveSettings();
   bubble(lines[lineIdx++%lines.length]);
@@ -47,7 +50,7 @@ function speak(t){
     const next=()=>{
       if(i>=chunks.length){speaking=false;updateVoiceUI();return res()}
       const u=new SpeechSynthesisUtterance(chunks[i++]);
-      u.lang='ja-JP';u.rate=1.02;
+      u.lang='ja-JP';u.rate=1.02;u.volume=settings.voiceVolume??1;
       const v=speechSynthesis.getVoices().find(v=>v.lang&&v.lang.startsWith('ja'));
       if(v)u.voice=v;
       u.onend=next;u.onerror=next;
@@ -69,6 +72,13 @@ $('#voiceToggle').addEventListener('click',()=>{
   if(!settings.tts)stopSpeaking();
   bubble(settings.tts?'音声読み上げをオンにしたよ。':'音声読み上げをオフにしたよ。');
 });
+
+/* ときどき話しかける（設定でオフ可） */
+setInterval(()=>{
+  if(!settings.proactive||document.hidden||speaking)return;
+  const t=lines[lineIdx++%lines.length];
+  bubble(t);if(settings.tts)speak(t);
+},240000);
 
 /* ---------- 時計・レベル ---------- */
 function loginDays(){
@@ -369,6 +379,7 @@ $('#rightNav').innerHTML=
   sideBtn('メール','mail','mail')+
   sideBtn('音楽','spotify','music')+
   sideBtn('お知らせ','clock','notice');
+updateMailBadge();
 const dockItems=[
   ['home','maps','ホーム'],['weather','weather','天気'],['health','photos','健康'],
   ['stocks','calculator','株価'],['log','notes','ログ'],['settings','settings','設定']
@@ -1090,59 +1101,406 @@ function renderSnsSheet(){
   if(!topicsFetching&&(!t.updatedAt||Date.now()-new Date(t.updatedAt)>6*3600000))refreshTopics(false);
 }
 
-const sheets={
-  weather(){renderWeatherSheet()},
-  health(){renderHealthSheet()},
-  stocks(){renderStocksSheet()},
-  sns(){renderSnsSheet()},
-  mail(){openSheet('メール',`<p>Web版はGmailを直接開きます。</p><a class="act" href="https://mail.google.com" target="_blank" rel="noopener">Gmailを開く</a>`)},
-  music(){openSheet('音楽（Spotify）',`<p>Spotify Webプレイヤーを開きます。</p><a class="act" href="https://open.spotify.com" target="_blank" rel="noopener">Spotifyを開く</a>`)},
-  calendar(){renderCalendarSheet()},
-  log(){
-    const html=log.length?log.slice().reverse().map(m=>`<div class="log"><small>${new Date(m.at).toLocaleString('ja-JP')} ${m.role==='user'?'あなた':"μ's"} ${esc(m.provider||'')}</small><br>${esc(m.text)}</div>`).join(''):'<p>まだログがありません。</p>';
-    openSheet('ログ・ファイル',html+'<button class="act sub" id="logClear">ログを消去</button>');
-    $('#logClear').onclick=()=>{log=[];store.set('chatlog',log);renderChat();sheets.log()};
-  },
-  settings(){
-    openSheet('設定',`
-    <label>プレイヤー名<input id="sPlayer" value="${esc(settings.playerName)}"></label>
-    <label>キャラクター名<input id="sChar" value="${esc(settings.charName)}"></label>
-    <label>読み上げ <select id="sTts"><option value="1">ON</option><option value="0">OFF</option></select></label>
+/* ---------- メールシート（元画面と同様：未読件数・最近8件・更新） ----------
+   Web版はGmail APIをブラウザから直接読む。OAuthクライアントIDはユーザーが
+   Google Cloudで発行したものをこの端末のlocalStorageにだけ保存し、
+   アクセストークンはメモリ内のみ（保存しない）。本文は取得しない。 */
+let gmailToken=null,gmailTokenExp=0,mailFetching=false,mailError='';
+function mailCache(){return store.get('mail',null)}
+function updateMailBadge(){
+  const b=document.querySelector('[data-act="mail"]');
+  if(!b)return;
+  let badge=b.querySelector('.sideBadge');
+  const n=mailCache()?.unreadCount??0;
+  if(n>0){
+    if(!badge){badge=document.createElement('span');badge.className='sideBadge';b.appendChild(badge)}
+    badge.textContent=n>99?'99+':String(n);
+  }else if(badge)badge.remove();
+}
+function loadGis(){
+  return new Promise((res,rej)=>{
+    if(window.google?.accounts?.oauth2)return res();
+    const s=document.createElement('script');
+    s.src='https://accounts.google.com/gsi/client';s.async=true;
+    s.onload=()=>res();s.onerror=()=>rej(new Error('Googleの認証ライブラリを読み込めなかったよ。'));
+    document.head.appendChild(s);
+  });
+}
+async function gmailConnect(){
+  if(!settings.gmailClientId){mailError='先に下の欄へOAuthクライアントIDを入れて保存してね。';renderMailSheet();return}
+  try{
+    await loadGis();
+    const client=google.accounts.oauth2.initTokenClient({
+      client_id:settings.gmailClientId,
+      scope:'https://www.googleapis.com/auth/gmail.readonly',
+      callback:async resp=>{
+        if(resp.error){mailError='連携できなかったよ（'+resp.error+'）。クライアントIDと承認済みオリジンを確認してね。';renderMailSheet();return}
+        gmailToken=resp.access_token;
+        gmailTokenExp=Date.now()+(+resp.expires_in||3600)*1000;
+        mailError='';
+        await fetchMail();
+      },
+      error_callback:()=>{mailError='連携がキャンセルされたか、ポップアップがブロックされたよ。';renderMailSheet()}
+    });
+    client.requestAccessToken({prompt:''});
+  }catch(e){mailError=e.message;renderMailSheet()}
+}
+async function gmailApi(path){
+  const r=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/'+path,{
+    headers:{Authorization:'Bearer '+gmailToken}});
+  if(r.status===401){gmailToken=null;gmailTokenExp=0;throw new Error('連携の有効期限が切れたよ。「メールボックスを連携する」からもう一度つないでね。')}
+  if(!r.ok)throw new Error('Gmailから取得できなかったよ（HTTP '+r.status+'）。Gmail APIが有効か確認してね。');
+  return r.json();
+}
+async function fetchMail(){
+  if(mailFetching||!gmailToken)return;
+  mailFetching=true;renderMailSheet();
+  try{
+    const label=await gmailApi('labels/INBOX');
+    const list=await gmailApi('messages?maxResults=8&labelIds=INBOX');
+    const items=[];
+    for(const m of (list.messages||[])){
+      const d=await gmailApi('messages/'+m.id+'?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date');
+      const h={};(d.payload?.headers||[]).forEach(x=>h[x.name.toLowerCase()]=x.value);
+      const dt=h.date?new Date(h.date):null;
+      items.push({
+        subject:h.subject||'（件名なし）',
+        from:(h.from||'').replace(/<[^>]*>/g,'').replace(/"/g,'').trim(),
+        date:dt&&!isNaN(dt)?`${dt.getMonth()+1}/${dt.getDate()} ${dt.getHours()}:${String(dt.getMinutes()).padStart(2,'0')}`:'',
+        unread:(d.labelIds||[]).includes('UNREAD')
+      });
+    }
+    store.set('mail',{unreadCount:label.messagesUnread??0,items,note:'Gmail',updatedAt:new Date().toISOString()});
+    mailError='';
+  }catch(e){mailError=e.message}
+  mailFetching=false;updateMailBadge();renderMailSheet();
+}
+function renderMailSheet(){
+  const mail=mailCache();
+  const connected=mail&&mail.unreadCount!=null;
+  const tokenValid=gmailToken&&Date.now()<gmailTokenExp;
+  let body='';
+  if(mailFetching&&!connected){
+    body='<p class="centerBox">読み込み中…</p>';
+  }else if(connected){
+    body=`<div class="mailHead">
+        <span class="mailHeadIcon">${iconImg('mail')}</span>
+        <div><p class="mailUnread">未読 ${Number(mail.unreadCount).toLocaleString()} 件</p>
+        ${mail.note?`<p class="note">${esc(mail.note)}</p>`:''}</div>
+      </div>
+      ${mail.items?.length?`<ul class="mailList">${mail.items.map(it=>`
+        <li class="mailItem">
+          <p class="mailSubject">${it.unread?'<span class="unreadDot" aria-label="未読"></span>':''}<span>${esc(it.subject||'（件名なし）')}</span></p>
+          <p class="mailFrom">${esc(it.from||'')}${it.date?' ・ '+esc(it.date):''}</p>
+        </li>`).join('')}</ul>`
+      :'<p class="mailEmpty">最近のメールは見つからなかったよ。</p>'}`;
+  }else{
+    body=`<div class="connectBox">
+      <p class="connectTitle">メールボックスがまだ連携されていないよ。</p>
+      <p class="note">Gmailを連携すると、ここに未読件数と最近のメールが表示されます。連携したら下の「更新する」を押してね。</p>
+      <button class="purpleBtn" id="mailConnect">メールボックスを連携する</button>
+    </div>`;
+  }
+  openSheet('メール',`
+    ${body}
+    ${mailError?`<p class="errText" role="alert">${esc(mailError)}</p>`:''}
+    <div class="sheetFoot">
+      <p class="note">${mail?.updatedAt?fmtClock(mail.updatedAt)+' 更新':'未更新'}・1時間ごとに自動更新</p>
+      <button class="pillBtn dark" id="mailRefresh" ${mailFetching?'disabled':''} aria-label="メールを更新する">${mailFetching?'確認中…':'更新する'}</button>
+    </div>
+    <details class="setupBox" ${settings.gmailClientId?'':'open'}>
+      <summary>Gmail連携の設定（Web版）</summary>
+      <p class="note">Muse版と違い、Web版は自分のGoogle CloudプロジェクトのOAuthクライアントIDが必要です。クライアントIDと取得したメールはこの端末の中だけに保存され、公開コードには入りません。本文は取得しません（件名・差出人・日付・未読のみ）。</p>
+      <ol class="setupSteps">
+        <li>Google Cloud Consoleでプロジェクトを作り、Gmail APIを有効化</li>
+        <li>OAuth同意画面を設定（外部／自分のGoogleアカウントをテストユーザーに追加）</li>
+        <li>認証情報→OAuthクライアントID（ウェブアプリケーション）を作成</li>
+        <li>承認済みのJavaScript生成元に <b>${esc(location.origin)}</b> を追加</li>
+        <li>発行されたクライアントIDを下に貼って保存→「メールボックスを連携する」</li>
+      </ol>
+      <label>OAuthクライアントID<input id="gmailClientId" placeholder="xxxx.apps.googleusercontent.com" value="${esc(settings.gmailClientId||'')}"></label>
+      <button class="act" id="gmailSave">保存</button>
+      ${connected?'<button class="act sub" id="mailDisconnect">連携を解除</button>':''}
+      <a class="act sub" href="https://mail.google.com" target="_blank" rel="noopener">Gmailを開く</a>
+      <p class="note">連携の有効期限は約1時間です。切れたらもう一度「連携する」を押してください（未読バッジと一覧は端末に残ります）。</p>
+    </details>`);
+  const connectBtn=$('#mailConnect');
+  if(connectBtn)connectBtn.onclick=gmailConnect;
+  $('#mailRefresh').onclick=()=>{
+    if(tokenValid)fetchMail();
+    else if(settings.gmailClientId)gmailConnect();
+    else{mailError='先にGmail連携の設定をしてね。';renderMailSheet()}
+  };
+  $('#gmailSave').onclick=()=>{
+    settings.gmailClientId=$('#gmailClientId').value.trim();saveSettings();
+    mailError=settings.gmailClientId?'':'クライアントIDが空だよ。';
+    renderMailSheet();
+    if(settings.gmailClientId)bubble('クライアントIDを保存したよ。「メールボックスを連携する」を押してね。');
+  };
+  const dis=$('#mailDisconnect');
+  if(dis)dis.onclick=()=>{
+    if(gmailToken&&window.google?.accounts?.oauth2)google.accounts.oauth2.revoke(gmailToken,()=>{});
+    gmailToken=null;gmailTokenExp=0;store.set('mail',null);mailError='';
+    updateMailBadge();renderMailSheet();
+  };
+  if(tokenValid&&!mailFetching&&(!mail?.updatedAt||Date.now()-new Date(mail.updatedAt)>3600000))fetchMail();
+}
+setInterval(()=>{ /* 1時間ごとの自動更新（連携が有効な間だけ） */
+  const mail=mailCache();
+  if(gmailToken&&Date.now()<gmailTokenExp&&(!mail?.updatedAt||Date.now()-new Date(mail.updatedAt)>3600000))fetchMail();
+},60000);
+
+/* ---------- 設定シート（元画面と同様：基本／立ち絵タブ） ---------- */
+const TACHIE_STYLES=[
+  ['coalowl','coalowl風','ゆるい手描き線とフラットな色'],['toumei','透明感アニメ塗り','銀髪ロング・白ワンピース'],
+  ['cel','王道セルアニメ塗り','茶髪ポニーテール・セーラー服'],['pastel','パステルかわいい系','ピンクツインテール・フリルドレス'],
+  ['sharp','シャープクール系','黒髪姫カット・黒ジャケット'],['softbrush','ソフトブラシ塗り','金髪ウェーブ・ニットとロングスカート'],
+  ['elegant','エレガントセミ厚塗り','紫髪お団子・ロングドレス'],['idol','アイドルポップ系','水色ボブ・アイドル衣装'],
+  ['fantasy','ライトファンタジー系','緑髪エルフ・ローブドレス'],['modern','モダンカジュアル系','オレンジショート・パーカー'],
+  ['watercolor','水彩風ソフト系','藍髪・羽織と白ワンピース'],['shounen','爽やか少年','茶髪・黄色パーカーでピース'],
+  ['ouji','王子様','金髪・青い礼装でお辞儀'],['butler','執事','黒髪・燕尾服でおもてなし'],
+  ['vampire','吸血鬼','黒髪・マントを翻す青年'],['ookami','狼獣人','灰髪狼耳・ファージャケット'],
+  ['kitsune','狐耳少年','白髪狐耳・和風羽織'],['elfboy','エルフ少年','銀髪・青いローブと杖'],
+  ['robot','ロボット娘','白×水色メカ・浮遊ポーズ'],['ghost','幽霊娘','淡い青白・ふわふわ浮遊'],
+  ['dragon','ドラゴン少年','赤髪・角と翼と尻尾'],['oz','サマーウォーズ風','すっきりした線と平坦なセル塗り'],
+  ['shinkai','新海誠風','澄んだ光と透明感のある塗り'],['mv','MV風','水彩スケッチの線と不敵な笑み'],
+  ['kyoani','京都アニメーション風','丸い顔立ちと透明感のある塗り'],['trigger','TRIGGER風','太い線と鮮やかな色'],
+  ['bob','黒髪ショートボブ','黒ドレスの歴代キャラ'],['teal','青緑ツインテール','ひまわり飾りの歴代キャラ'],
+  ['classic','最初のソシャゲ風','金髪ツインテールのアイドルドレス']
+];
+const TACHIE_OUTFITS=[['pajama','チェック柄パジャマ','ブルーグレーの上下＋テディベア'],['tee','白リンガーT','黒スパッツ＋白スニーカー']];
+let tachieLoading=null;
+function loadTachieImages(){
+  if(window.TACHIE_IMAGES)return Promise.resolve(true);
+  if(!tachieLoading)tachieLoading=new Promise(res=>{
+    const s=document.createElement('script');s.src='tachie.js';
+    s.onload=()=>res(!!window.TACHIE_IMAGES);s.onerror=()=>{tachieLoading=null;res(false)};
+    document.head.appendChild(s);
+  });
+  return tachieLoading;
+}
+async function applyTachie(){
+  const style=settings.tachieStyle||'ghost',outfit=settings.tachieOutfit||'pajama';
+  if(style==='ghost'&&!window.TACHIE_IMAGES)return; /* 初期表示は同梱の幽霊娘PNGのまま */
+  if(await loadTachieImages()){
+    const pair=window.TACHIE_IMAGES[style]?.[outfit];
+    if(pair){$('#tachieFront').src=pair[0];$('#tachieSide').src=pair[1]}
+  }
+}
+function tachieCard(selected,label,note,thumb,attrs){
+  return `<button type="button" class="tachieCard${selected?' sel':''}" ${attrs} aria-pressed="${selected}" aria-label="${esc(label)}にする">
+    <span class="tachieThumb">${thumb?`<img src="${thumb}" alt="" draggable="false">`:''}${selected?'<span class="tachieCheck">✓</span>':''}</span>
+    <span class="tachieCardBody"><b>${esc(label)}</b><small>${esc(note)}</small></span>
+  </button>`;
+}
+let settingsTab='basic',watchGroup='保有';
+function renderSettingsSheet(msg){
+  const tab=settingsTab;
+  const tabs=`<div class="setTabs" role="tablist" aria-label="設定の種類">
+    ${[['basic','基本'],['tachie','立ち絵']].map(t=>
+      `<button type="button" role="tab" aria-selected="${tab===t[0]}" class="${tab===t[0]?'on':''}" data-settab="${t[0]}">${t[1]}</button>`).join('')}
+  </div>${msg?`<p class="note" role="status">${esc(msg)}</p>`:''}`;
+  if(tab==='tachie'){
+    const imgs=window.TACHIE_IMAGES;
+    const style=settings.tachieStyle||'ghost',outfit=settings.tachieOutfit||'pajama';
+    openSheet('設定',tabs+`
+      <p class="sheetSubTitle">立ち絵の種類（画風・歴代）</p>
+      ${imgs?`<div class="tachieGrid">${TACHIE_STYLES.map(s=>
+        tachieCard(style===s[0],s[1],s[2],imgs[s[0]]?.[outfit]?.[0],`data-style="${s[0]}"`)).join('')}</div>`
+      :'<p class="centerBox">立ち絵を読み込み中…</p>'}
+      ${['oz','shinkai'].includes(style)?`
+        <p class="sheetSubTitle">服装</p>
+        <div class="tachieGrid">${TACHIE_OUTFITS.map(o=>
+          tachieCard(outfit===o[0],o[1],o[2],imgs?.[style]?.[o[0]]?.[0],`data-outfit="${o[0]}"`)).join('')}</div>`
+      :'<p class="note">この立ち絵は服装固定です。服装を変えられるのはサマーウォーズ風と新海誠風です。</p>'}
+      <p class="note">選ぶとその場で保存されて、ホーム画面の正面・横向きに反映されます。</p>`);
+    if(!imgs)loadTachieImages().then(ok=>{
+      if(ok&&settingsTab==='tachie'&&!$('#sheet').hidden)renderSettingsSheet();
+    });
+    document.querySelectorAll('[data-style]').forEach(b=>b.onclick=async()=>{
+      if(settings.tachieStyle===b.dataset.style)return;
+      settings.tachieStyle=b.dataset.style;saveSettings();await applyTachie();
+      const s=TACHIE_STYLES.find(x=>x[0]===b.dataset.style);
+      const o=TACHIE_OUTFITS.find(x=>x[0]===settings.tachieOutfit);
+      bubble(['oz','shinkai'].includes(b.dataset.style)?`立ち絵を${s[1]}・${o[1]}にしたよ♪`:`立ち絵を${s[1]}にしたよ♪`);
+      renderSettingsSheet();
+    });
+    document.querySelectorAll('[data-outfit]').forEach(b=>b.onclick=async()=>{
+      if(settings.tachieOutfit===b.dataset.outfit)return;
+      settings.tachieOutfit=b.dataset.outfit;saveSettings();await applyTachie();
+      const s=TACHIE_STYLES.find(x=>x[0]===settings.tachieStyle);
+      const o=TACHIE_OUTFITS.find(x=>x[0]===b.dataset.outfit);
+      bubble(`立ち絵を${s[1]}・${o[1]}にしたよ♪`);
+      renderSettingsSheet();
+    });
+  }else{
+    const stocks=[...stockData.holdings.map(h=>({...h,group:'保有'})),...stockData.candidates.map(h=>({...h,group:'候補'}))];
+    openSheet('設定',tabs+`
+    <form id="nameForm">
+      <label>プレイヤー名<input id="sPlayer" value="${esc(settings.playerName)}"></label>
+      <label>キャラクター名<input id="sChar" value="${esc(settings.charName)}"></label>
+      <p class="errText" id="nameError" role="alert"></p>
+      <button class="act wide" type="submit">名前を保存する</button>
+    </form>
+    <p class="sheetSubTitle">天気の都市（現在：${esc(settings.city)}）</p>
+    <form id="cityForm" class="inlineForm">
+      <input id="cityQuery" placeholder="例：Osaka / Sapporo" aria-label="都市名（ローマ字）">
+      <button class="pillBtn pink" type="submit">検索</button>
+    </form>
+    <div id="cityResults"></div>
+    <p class="sheetSubTitle">音声（読み上げ）</p>
+    ${[['device','端末の音声','いま使っている読み上げ。そのまま使えます。'],
+       ['chibi','chibi-tts','ブラウザの中だけで動く日本語音声合成（声は mio / yamato、初回だけ約10MBのモデルを読み込みます）。']]
+      .map(e=>`<button type="button" class="engineCard${settings.voiceEngine===e[0]?' sel':''}" data-engine="${e[0]}" aria-pressed="${settings.voiceEngine===e[0]}">
+        <b>${e[1]}${settings.voiceEngine===e[0]?'（選択中）':''}</b><small>${e[2]}</small></button>`).join('')}
+    ${settings.voiceEngine==='chibi'?`
+      <p class="note">Web版ではchibi-tts本体は未組み込みのため、端末の音声で読み上げます。声の選択だけ保存されます。</p>
+      <div class="locRow">${[['mio','mio（女性の声）'],['yamato','yamato（男性の声）']].map(v=>
+        `<button type="button" class="pillBtn${settings.chibiVoice===v[0]?' on':''}" data-chibi="${v[0]}" aria-pressed="${settings.chibiVoice===v[0]}">${v[1]}</button>`).join('')}</div>
+      <p><a href="https://nyosegawa.com/posts/chibi-tts-and-chibi-yomi/" target="_blank" rel="noopener">chibi-ttsの解説記事を開く</a></p>`:''}
+    <div class="voiceRow">
+      <button type="button" class="pillBtn${settings.tts?' pink':''}" id="ttsToggle" aria-pressed="${settings.tts}">読み上げ${settings.tts?'オン':'オフ'}</button>
+      <label class="volLabel">音量<input type="range" id="voiceVol" min="0" max="100" step="5" value="${Math.round((settings.voiceVolume??1)*100)}" aria-label="読み上げの音量"><span id="voiceVolPct">${Math.round((settings.voiceVolume??1)*100)}%</span></label>
+    </div>
+    <button class="act wide pinkAct" id="voiceTest" type="button">声を試す</button>
+    <div class="voiceRow">
+      <button type="button" class="pillBtn${settings.proactive?' pink':''}" id="proactiveToggle" aria-pressed="${settings.proactive}">ときどき話しかける${settings.proactive?'オン':'オフ'}</button>
+      <p class="note">ホームを開いている間、数分に一度だけ吹き出し（音声オン時は声でも）で話しかけます。</p>
+    </div>
+    <p class="sheetSubTitle">保有・候補銘柄</p>
+    <p class="note">株価シートに反映されます。保有銘柄は取得単価と株数を入れると含み損益が表示されます。データはこの端末の中だけに保存されます。</p>
+    ${stocks.length?`<ul class="watchList">${stocks.map(s=>`
+      <li class="watchItem">
+        <div class="watchMain">
+          <span class="groupBadge ${s.group==='保有'?'pink':'blue'}">${s.group}</span>
+          <span class="watchName">${esc(s.name||s.code)}<small>${esc(s.code)}</small></span>
+          <button type="button" class="pillBtn small calDel" data-delstock="${esc(s.code)}" data-delgroup="${s.group}" aria-label="${esc(s.name||s.code)}を削除する">削除</button>
+        </div>
+        ${s.group==='保有'?`<form class="holdingForm" data-code="${esc(s.code)}">
+          <label>取得単価<input inputmode="decimal" name="cost" placeholder="例：3000" value="${s.cost??''}" aria-label="${esc(s.name||s.code)}の取得単価（円）">円</label>
+          <label><input inputmode="numeric" name="shares" placeholder="株数" value="${s.shares??''}" aria-label="${esc(s.name||s.code)}の株数">株</label>
+          <button type="submit" class="pillBtn small pink">保存</button>
+        </form>`:''}
+      </li>`).join('')}</ul>`:'<p class="note">まだ銘柄がありません。下から追加してね。</p>'}
+    <form id="watchForm">
+      <div class="locRow">${['保有','候補'].map(g=>
+        `<button type="button" class="pillBtn${watchGroup===g?' on':''}" data-watchgroup="${g}" aria-pressed="${watchGroup===g}">${g}に追加</button>`).join('')}</div>
+      <div class="inlineForm">
+        <input id="watchCode" placeholder="コード 例：7203" aria-label="証券コード">
+        <input id="watchName" placeholder="銘柄名（名前だけでもOK）" aria-label="銘柄名（任意）">
+      </div>
+      <p class="errText" id="watchError" role="alert"></p>
+      <button class="act wide orangeAct" type="submit">銘柄を追加する</button>
+    </form>
+    <p class="sheetSubTitle">Web版の連携（AI・Gmail）</p>
     <label>AI担当 <select id="sProvider">
       <option value="auto">自動(μ's)</option><option value="desktop">Qwen思考</option>
       <option value="mac">Qwen軽作業</option><option value="custom">外部AI</option>
       <option value="offline">オフライン</option></select></label>
-    <label>都市名<input id="sCity" value="${esc(settings.city)}"></label>
-    <label>緯度<input id="sLat" type="number" step="0.0001" value="${settings.lat}"></label>
-    <label>経度<input id="sLon" type="number" step="0.0001" value="${settings.lon}"></label>
-    <h3>ローカルQwen</h3>
-    <p class="note">例: http://100.x.x.x:1235（Tailscale）。httpsで公開したPWAからhttpへはブラウザがブロックするため、Tailscale Serve等でhttps化するか、ローカルhttpで開いてください。PC/Macがスリープ中・Bionic停止中は接続できません。</p>
+    <p class="note">ローカルQwen例: http://100.x.x.x:1235（Tailscale）。httpsで公開したPWAからhttpへはブラウザがブロックするため、Tailscale Serve等でhttps化するか、ローカルhttpで開いてください。PC/Macがスリープ中・Bionic停止中は接続できません。</p>
     <label>デスクトップQwen URL（思考用）<input id="sDesk" placeholder="http://100.x.x.x:1235" value="${esc(settings.desktopUrl)}"></label>
     <label>Mac Qwen URL（軽作業用）<input id="sMac" placeholder="http://100.x.x.x:1235" value="${esc(settings.macUrl)}"></label>
-    <h3>外部AI（OpenAI互換）</h3>
-    <p class="note">APIキーはこの端末のlocalStorageに保存されます。共有端末では入れないでください。ブラウザ版の契約とは別課金です。</p>
-    <label>Base URL<input id="sCustomUrl" value="${esc(settings.customUrl)}"></label>
-    <label>モデル<input id="sCustomModel" value="${esc(settings.customModel)}"></label>
-    <label>APIキー<input id="sCustomKey" type="password" value="${esc(settings.customKey)}"></label>
-    <button class="act" id="sSave">保存</button>
-    <button class="act sub" id="sTest">Qwen接続テスト</button>
+    <p class="note">外部AIのAPIキーはこの端末のlocalStorageに保存されます。共有端末では入れないでください。ブラウザ版の契約とは別課金です。</p>
+    <label>外部AI Base URL<input id="sCustomUrl" value="${esc(settings.customUrl)}"></label>
+    <label>外部AIモデル<input id="sCustomModel" value="${esc(settings.customModel)}"></label>
+    <label>外部AI APIキー<input id="sCustomKey" type="password" value="${esc(settings.customKey)}"></label>
+    <label>Gmail OAuthクライアントID<input id="sGmailId" placeholder="xxxx.apps.googleusercontent.com" value="${esc(settings.gmailClientId||'')}"></label>
+    <button class="act" id="webSave" type="button">連携設定を保存</button>
+    <button class="act sub" id="sTest" type="button">Qwen接続テスト</button>
     <p id="sMsg" class="note"></p>
-    <h3>iPhoneホーム画面に追加</h3>
+    <p class="sheetSubTitle">iPhoneホーム画面に追加</p>
     <p>Safariで開く → 共有ボタン →「ホーム画面に追加」→ 追加。</p>`);
-    $('#sTts').value=settings.tts?'1':'0';
     $('#sProvider').value=settings.provider;
-    $('#sSave').onclick=()=>{
-      settings.playerName=$('#sPlayer').value;settings.charName=$('#sChar').value;
-      settings.tts=$('#sTts').value==='1';settings.provider=$('#sProvider').value;
-      settings.city=$('#sCity').value;
-      settings.lat=+$('#sLat').value;settings.lon=+$('#sLon').value;
+    $('#nameForm').onsubmit=e=>{
+      e.preventDefault();
+      const p=$('#sPlayer').value.trim(),c=$('#sChar').value.trim();
+      if(!p||!c){$('#nameError').textContent='名前を空にはできないよ。';return}
+      settings.playerName=p;settings.charName=c;saveSettings();
+      $('#playerName').textContent=p;$('#bubbleName').textContent=c;
+      bubble('名前を保存したよ♪');renderSettingsSheet('名前を保存したよ♪');
+    };
+    $('#cityForm').onsubmit=async e=>{
+      e.preventDefault();
+      const q=$('#cityQuery').value.trim();
+      if(!q){$('#cityResults').innerHTML='<p class="errText">都市名をローマ字で入力してね（例：Osaka）。</p>';return}
+      $('#cityResults').innerHTML='<p class="note">検索中…</p>';
+      try{
+        const j=await(await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=ja&format=json`)).json();
+        const rs=j.results||[];
+        if(!rs.length){$('#cityResults').innerHTML='<p class="note">見つからなかったよ。ローマ字で試してみてね。</p>';return}
+        $('#cityResults').innerHTML=rs.map((r,i)=>`<button class="cityResult" data-i="${i}">📍 ${esc(r.name)} <small>${esc([r.admin1,r.country].filter(Boolean).join('・'))}</small></button>`).join('');
+        document.querySelectorAll('#cityResults .cityResult').forEach(b=>b.onclick=async()=>{
+          const r=rs[+b.dataset.i];
+          settings.city=r.name;settings.lat=r.latitude;settings.lon=r.longitude;saveSettings();
+          await loadWeather();bubble(`天気の都市を${r.name}に変えたよ。`);
+          renderSettingsSheet(`天気の都市を${r.name}に変えたよ。`);
+        });
+      }catch{$('#cityResults').innerHTML='<p class="note">検索できなかったよ。通信を確認してね。</p>'}
+    };
+    document.querySelectorAll('[data-engine]').forEach(b=>b.onclick=()=>{
+      settings.voiceEngine=b.dataset.engine;saveSettings();renderSettingsSheet();
+    });
+    document.querySelectorAll('[data-chibi]').forEach(b=>b.onclick=()=>{
+      settings.chibiVoice=b.dataset.chibi;saveSettings();renderSettingsSheet();
+    });
+    $('#ttsToggle').onclick=()=>{
+      settings.tts=!settings.tts;saveSettings();refreshVoiceToggle();
+      if(!settings.tts)stopSpeaking();
+      renderSettingsSheet();
+    };
+    $('#voiceVol').oninput=e=>{
+      settings.voiceVolume=+e.target.value/100;saveSettings();
+      $('#voiceVolPct').textContent=e.target.value+'%';
+    };
+    $('#voiceTest').onclick=()=>{
+      const was=settings.tts;settings.tts=true;
+      speak('こんにちは、'+settings.charName+'だよ。声のテストだよ。').then(()=>{settings.tts=was});
+    };
+    $('#proactiveToggle').onclick=()=>{
+      settings.proactive=!settings.proactive;saveSettings();renderSettingsSheet();
+    };
+    document.querySelectorAll('[data-watchgroup]').forEach(b=>b.onclick=()=>{
+      watchGroup=b.dataset.watchgroup;renderSettingsSheet();
+    });
+    document.querySelectorAll('[data-delstock]').forEach(b=>b.onclick=()=>{
+      const key=b.dataset.delgroup==='保有'?'holdings':'candidates';
+      stockData[key]=stockData[key].filter(s=>String(s.code)!==b.dataset.delstock);
+      saveStocks();renderSettingsSheet();
+    });
+    document.querySelectorAll('.holdingForm').forEach(f=>f.onsubmit=e=>{
+      e.preventDefault();
+      const cost=f.elements.namedItem('cost').value.trim();
+      const shares=f.elements.namedItem('shares').value.trim();
+      const h=stockData.holdings.find(s=>String(s.code)===f.dataset.code);
+      if(!h)return;
+      if(!cost&&!shares){h.cost=null;h.shares=null}
+      else if(!cost||!shares||!(+cost>0)||!Number.isInteger(+shares)||+shares<=0){
+        renderSettingsSheet('取得単価（円）と株数を両方、正の数で入力してね。');return;
+      }else{h.cost=+cost;h.shares=+shares}
+      saveStocks();bubble(`${h.name||h.code}の取得単価を保存したよ♪`);
+      renderSettingsSheet(`${h.name||h.code}の取得単価を保存したよ♪`);
+    });
+    $('#watchForm').onsubmit=e=>{
+      e.preventDefault();
+      const code=$('#watchCode').value.trim().toUpperCase(),name=$('#watchName').value.trim();
+      if(code&&!/^[0-9A-Z]{4}$/.test(code)){$('#watchError').textContent='証券コードは4文字で入力してね（例：7203）。';return}
+      if(!code&&!name){$('#watchError').textContent='銘柄名か証券コードのどちらかを入力してね。';return}
+      if(!code){$('#watchError').textContent='Web版は価格取得のため証券コードも入れてね。';return}
+      if([...stockData.holdings,...stockData.candidates].some(s=>String(s.code).toUpperCase()===code)){
+        $('#watchError').textContent='その銘柄はもう登録されているよ。';return;
+      }
+      const key=watchGroup==='保有'?'holdings':'candidates';
+      stockData[key].push({name:name||code,code,shares:null,cost:null});
+      saveStocks();bubble(`${watchGroup}銘柄を追加したよ♪`);
+      renderSettingsSheet(`${watchGroup}銘柄を追加したよ♪`);
+    };
+    $('#webSave').onclick=()=>{
+      settings.provider=$('#sProvider').value;
       settings.desktopUrl=$('#sDesk').value.trim();settings.macUrl=$('#sMac').value.trim();
       settings.customUrl=$('#sCustomUrl').value.trim();settings.customModel=$('#sCustomModel').value.trim();
       settings.customKey=$('#sCustomKey').value.trim();
-      saveSettings();loadWeather();refreshVoiceToggle();
-      $('#playerName').textContent=settings.playerName;
-      $('#bubbleName').textContent=settings.charName;
-      $('#sMsg').textContent='保存しました。';
+      settings.gmailClientId=$('#sGmailId').value.trim();
+      saveSettings();$('#sMsg').textContent='保存しました。';
     };
     $('#sTest').onclick=async()=>{
       $('#sMsg').textContent='接続テスト中…';
@@ -1154,6 +1512,25 @@ const sheets={
       }catch(e){$('#sMsg').textContent='接続できません: '+e.message+'（https→httpブロック、CORS、Bionic停止、スリープを確認）'}
     };
   }
+  document.querySelectorAll('[data-settab]').forEach(b=>b.onclick=()=>{
+    settingsTab=b.dataset.settab;renderSettingsSheet();
+  });
+}
+
+const sheets={
+  weather(){renderWeatherSheet()},
+  health(){renderHealthSheet()},
+  stocks(){renderStocksSheet()},
+  sns(){renderSnsSheet()},
+  mail(){renderMailSheet()},
+  music(){openSheet('音楽（Spotify）',`<p>Spotify Webプレイヤーを開きます。</p><a class="act" href="https://open.spotify.com" target="_blank" rel="noopener">Spotifyを開く</a>`)},
+  calendar(){renderCalendarSheet()},
+  log(){
+    const html=log.length?log.slice().reverse().map(m=>`<div class="log"><small>${new Date(m.at).toLocaleString('ja-JP')} ${m.role==='user'?'あなた':"μ's"} ${esc(m.provider||'')}</small><br>${esc(m.text)}</div>`).join(''):'<p>まだログがありません。</p>';
+    openSheet('ログ・ファイル',html+'<button class="act sub" id="logClear">ログを消去</button>');
+    $('#logClear').onclick=()=>{log=[];store.set('chatlog',log);renderChat();sheets.log()};
+  },
+  settings(){renderSettingsSheet()}
 };
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-act]');if(!b)return;
