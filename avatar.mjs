@@ -117,75 +117,68 @@ function touchZone(dx,down,lateral,below,width){
   return null;
 }
 
-// アバターを原点に、奥の壁まで約3.3m。手前は画面に向けて開ける。
+// 窓側の通路を原点にし、机と椅子はすべてアバターの後方に置く。
 function createInterior(){
   const interior=new THREE.Group();
-  const cube=new THREE.BoxGeometry();
+  const blocks=[];
   function box(color,x,y,z,w,h,d){
-    const mesh=new THREE.Mesh(cube,new THREE.MeshStandardMaterial({color}));
-    mesh.scale.set(w,h,d);
-    mesh.position.set(x,y,z);
-    interior.add(mesh);
-    return mesh;
+    blocks.push({color,x,y,z,w,h,d});
   }
-  box(0x718aa4,0,1.25,-3.35,2,2.5,.1);
-  box(0x9aaec3,0,2.55,-.65,2,.1,5.5);
-  box(0x766b69,0,-.06,-.65,2,.1,5.5);
-  for(let i=0;i<10;i++)
-    box(i%2?0x998783:0xa18e85,(i-4.5)*.19,-.01,-.65,.188,.02,5.5);
-  const trim=0xc3d3df;
-  for(const side of [-1,1]){
-    box(0x657d99,side,1.25,-.65,.1,2.5,5.5);
-    box(trim,side*.93,.05,-.65,.04,.1,5.5);
-  }
-  box(trim,0,.05,-3.27,1.9,.1,.06);
-
-  // 雪空と窓枠。外の雪をガラスから離し、桟越しに視差をつける。
-  const sky=new THREE.Mesh(new THREE.PlaneGeometry(1.45,1.44),
-    new THREE.MeshBasicMaterial({color:0xa6d6fa}));
-  sky.position.set(-.1,1.44,-3.28);
+  const wood=0x98603e,oak=0xe0aa69,steel=0x59656a,trim=0xf5dfbb;
+  box(0xffebcb,1.5,1.6,-8.55,6.6,3.2,.1);
+  box(0xe4d8c5,1.5,3.25,-3.25,6.6,.1,10.5);
+  box(0xeadbc1,4.8,1.6,-3.25,.1,3.2,10.5);
+  for(let i=0;i<33;i++)
+    box([0xb77c51,0xca905e,0xc38959][i%3],-1.7+i*.2,-.05,-3.25,.198,.1,10.5);
+  box(wood,1.5,.09,-8.45,6.6,.18,.1);
+  // 黒板、木枠、チョーク受けと黒板消し
+  box(wood,1.35,1.62,-8.4,4.7,1.56,.12);
+  box(0x21564e,1.35,1.62,-8.32,4.58,1.44,.05);
+  box(oak,1.35,.86,-8.24,4.75,.05,.22);
+  box(0x344460,1.65,.93,-8.22,.2,.09,.09);
+  for(let i=0;i<3;i++)box(trim,1.1+i*.13,.9,-8.2,.09,.025,.03);
+  // 窓の外の夕空と遠景。窓枠から離して視差をつける。
+  box(0xe9ccab,-1.8,.42,-3.25,.12,.84,10.5);
+  box(trim,-1.8,3,-3.25,.12,.4,10.5);
+  for(const y of [.85,2.19,2.8])box(trim,-1.76,y,-3.25,.14,.06,10.5);
+  box(oak,-1.7,.8,-3.25,.28,.065,10.5);
+  for(let i=0;i<=14;i++)
+    box(trim,-1.76,1.82,-8.5+i*.75,.12,2,i%2?.035:.09);
+  const sky=new THREE.Mesh(new THREE.BoxGeometry(.1,10,22),
+    new THREE.MeshBasicMaterial({color:0xffdbab}));
+  sky.position.set(-5,2,-6);
   interior.add(sky);
-  const flakes=[];
-  for(let i=0;i<90;i++)
-    flakes.push(-.78+Math.random()*1.36,.78+Math.random()*1.32,-3.26+Math.random()*.07);
-  const snow=new THREE.BufferGeometry();
-  snow.setAttribute('position',new THREE.Float32BufferAttribute(flakes,3));
-  interior.add(new THREE.Points(snow,new THREE.PointsMaterial({size:.014})));
-  for(const x of [-.82,-.1,.62])box(trim,x,1.44,-3.15,.04,1.48,.07);
-  for(const y of [.72,1.65,2.16])box(trim,-.1,y,-3.15,1.48,.04,.07);
-  box(0xe0dbd7,-.1,.68,-3.1,1.6,.06,.26);
-  box(0xaf9587,-.04,2.28,-2.95,1.78,.035,.035);
-  for(const side of [-1,1]){
-    for(let i=0;i<9;i++){
-      const fold=box(i%2?0x8996bc:0xaebbd5,-.06+side*(.54+i*.038),
-        1.23,-2.95,.055,2.05,.04);
-      fold.rotation.y=side*(i%2?.7:-.7);
-      fold.rotation.z=-side*.045;
+  for(let i=0;i<12;i++)box(0xad8990,-4,.3,-12+i,1,1.6+.33*(i%3),.96);
+  for(const z of [-1,-4,-7]){
+    for(const x of [-.6,1.5,3.6])box(0xfff8df,x,3.14,z,.23,.08,1.6);
+    const sun=new THREE.PointLight(0xffab59,5,5);
+    sun.position.set(-1.58,1.9,z);
+    interior.add(sun);
+  }
+  for(let row=0;row<5;row++){
+    const z=-1.8-row*1.27;
+    for(const x of [-.83,.83,2.23,3.63]){
+      box(oak,x,.74,z,.74,.05,.48);
+      box(wood,x,.65,z,.65,.13,.39);
+      box(oak,x,.43,z+.49,.39,.04,.36);
+      box(wood,x,.8,z+.67,.42,.17,.04);
+      for(const side of [-1,1]){
+        for(const end of [-1,1]){
+          box(steel,x+side*.3,.34,z+end*.17,.033,.68,.033);
+          box(steel,x+side*.16,.21,z+.49+end*.14,.028,.42,.028);
+        }
+        box(steel,x+side*.16,.59,z+.64,.028,.38,.028);
+      }
     }
   }
-  const glow=new THREE.PointLight(0xc1e6ff,4,4);
-  glow.position.set(-.32,1.52,-2.68);
-  interior.add(glow);
-  for(const [radius,color,y] of [[.82,0x526784,.013],[.76,0xb5bccd,.017],[.73,0x788eac,.021]]){
-    const rug=new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,.024,48),
-      new THREE.MeshStandardMaterial({color}));
-    rug.position.set(0,y,-1.03);
-    rug.scale.z=1.55;
-    interior.add(rug);
-  }
-  // 窓辺の小さな木製チェストと読書灯
-  box(0x846859,.61,.31,-2.37,.61,.62,.48);
-  for(const y of [.17,.45]){
-    box(0xb38f77,.61,y,-2.12,.56,.25,.03);
-    box(0xe1c292,.61,y,-2.09,.11,.025,.04);
-  }
-  box(0xd1bca0,.61,.78,-2.36,.04,.32,.04);
-  const shade=new THREE.Mesh(new THREE.CylinderGeometry(.11,.17,.21,24),
-    new THREE.MeshBasicMaterial({color:0xffdfb3}));
-  shade.position.set(.61,.99,-2.36);
-  const lamp=new THREE.PointLight(0xffbf81,.65,1.4);
-  lamp.position.set(.61,.86,-2.34);
-  interior.add(shade,lamp);
+  // 机の脚などもまとめて描画し、スマートフォンでの描画呼び出しを抑える。
+  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial(),blocks.length);
+  const matrix=new THREE.Matrix4();
+  blocks.forEach(({color,x,y,z,w,h,d},i)=>{
+    mesh.setMatrixAt(i,matrix.makeScale(w,h,d).setPosition(x,y,z));
+    mesh.setColorAt(i,new THREE.Color(color));
+  });
+  interior.add(mesh);
   return interior;
 }
 
@@ -237,8 +230,8 @@ export async function startAvatar(room,portrait,signal,failed,onReaction,isPlayi
   scene.add(vrm.scene,new THREE.HemisphereLight(0xffffff,0xddeaff,1.7),light);
   interior=createInterior();
   scene.add(interior);
-  scene.background=new THREE.Color(0x708aa5);
-  const camera=new THREE.PerspectiveCamera(50,1,.04,12);
+  scene.background=new THREE.Color(0xffdbab);
+  const camera=new THREE.PerspectiveCamera(50,1,.04,26);
   const distance=1.55;
   let halfHeight,halfWidth;
   const headY=bone('head').getWorldPosition(new THREE.Vector3()).y;
