@@ -87,7 +87,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=36;
+const homeVersion=37;
 const debugPanel=$('#avatarDebug');
 debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');
@@ -594,11 +594,6 @@ loadWeather();setInterval(loadWeather,30*60*1000);
 
 /* ---------- 歩数 ---------- */
 function todaySteps(){return store.get('steps',{})[localDateKey(new Date())]||0}
-function refreshSteps(){
-  const s=todaySteps();
-  $('#stepsBadge').textContent=s?s.toLocaleString()+' 歩':'— 歩';
-}
-refreshSteps();
 
 /* ---------- チャット ---------- */
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -1079,14 +1074,14 @@ function renderHealthSheet(msg){
     <label>目標歩数<input id="hGoalIn" type="number" inputmode="numeric" placeholder="${goal}" aria-label="目標歩数"></label>
     <button class="pillBtn blue" type="submit">設定</button>
   </form>`);
-  $('#hRefresh').onclick=()=>{refreshSteps();renderHealthSheet('歩数を更新したよ。')};
+  $('#hRefresh').onclick=()=>{renderHealthSheet('歩数を更新したよ。')};
   $('#hManual').onsubmit=e=>{
     e.preventDefault();
     const k=$('#hDate').value,v=Number($('#hStepsIn').value);
     if(!k||!Number.isInteger(v)||v<0||v>200000){renderHealthSheet('歩数は0以上の数で入力してね。');return}
     const a=store.get('steps',{});a[k]=v;store.set('steps',a);
     store.set('stepsUpdatedAt',new Date().toISOString());
-    refreshSteps();renderHealthSheet('歩数を記録したよ♪');
+    renderHealthSheet('歩数を記録したよ♪');
   };
   $('#hGoal').onsubmit=e=>{
     e.preventDefault();

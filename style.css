@@ -23,7 +23,8 @@ img{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 .avatar3d{position:relative;top:var(--avatar-top,0px);z-index:1;display:block;width:100%;height:100%;touch-action:pan-y pinch-zoom;pointer-events:auto}
 
 header{position:relative;z-index:10;flex-shrink:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 0}
-#headRow{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+/* 左右のアイコンの位置を保つため、従来の2段分の高さを確保する。 */
+#headRow{min-height:98.5px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
 #clockBox{padding:2px 4px 0;color:#fff;text-shadow:0 1px 10px rgba(10,30,60,.55),0 1px 2px rgba(10,30,60,.6)}
 #date{font-size:11px;font-weight:600;letter-spacing:.28em;color:rgba(255,255,255,.9)}
 #clockLine{margin-top:2px;display:flex;align-items:baseline;gap:6px;line-height:1}
@@ -32,17 +33,13 @@ header{position:relative;z-index:10;flex-shrink:0;padding:calc(env(safe-area-ins
 #secLine{margin-top:6px;height:1px;width:100%;background:rgba(255,255,255,.35)}
 #secFill{display:block;height:1px;background:rgba(255,255,255,.9);transition:width .5s linear}
 #headPanels{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
-#weatherPanel,#stepsPanel{display:flex;align-items:center;gap:8px;padding:4px 12px 4px 10px;color:#1c1c1e;text-align:left}
+#weatherPanel{display:flex;align-items:center;gap:8px;padding:4px 12px 4px 10px;color:#1c1c1e;text-align:left}
 #weatherPanel{background:rgba(191,238,247,.95)}
-#stepsPanel{background:rgba(255,143,171,.95)}
 #weatherIcon{display:block;height:32px;width:32px;flex-shrink:0}
 #weatherIcon svg{height:100%;width:100%}
-#footIcon{font-size:20px}
 .hpText{line-height:1.25}
 .hpText small{display:block;font-size:10px;font-weight:700;color:#5b7a99}
-#stepsPanel .hpText small{color:#7a2d45}
 .hpText b{display:block;font-size:14px;font-weight:900;font-variant-numeric:tabular-nums}
-#stepsBadge{font-size:16px}
 
 #stage{margin-top:65px;position:relative;z-index:2;display:flex;flex:1;min-height:0}
 #leftNav,#rightNav{position:relative;z-index:10;flex-shrink:0;display:flex;flex-direction:column;justify-content:center;padding-bottom:8px}
