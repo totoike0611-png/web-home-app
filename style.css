@@ -332,4 +332,5 @@ td,th{padding:7px 4px;border-bottom:1px solid #e1e7f0;text-align:left}
 #roomView.avatar-active ~ header button,
 #roomView.avatar-active ~ #stage .sideBtn,
 #roomView.avatar-active ~ #bottom :is(button,#chatPanel,#voiceBar,#chatbar,#dock){pointer-events:auto}
+#roomView.avatar-active > [data-depth="3"]{transform:none!important}
 .avatar3d{touch-action:pan-y pinch-zoom}

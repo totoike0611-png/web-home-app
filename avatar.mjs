@@ -11,7 +11,7 @@ function smooth(t){
 function pulse(t){
   return t>0&&t<1?Math.sin(Math.PI*t)**2:0;
 }
-function createMotion(random=Math.random){
+function createMotion(random=Math.random,onAck){
   let time=0,greeting=0,kind="wave",lastTap=-Infinity,ack=null;
   const schedule=()=>time+4+random()*9;
   let next=schedule()+2.6;
@@ -40,6 +40,7 @@ function createMotion(random=Math.random){
         depth:.09+.085*random(),tilt:random()<.4?(random()<.5?-1:1):0,
         hand:random()<.24};
       next=schedule()+1.8;
+      onAck?.();
     }
     const t=time-greeting;
     const active=smooth(t/.24)*smooth((end-time)/.55);
@@ -116,7 +117,79 @@ function touchZone(dx,down,lateral,below,width){
   return null;
 }
 
-export async function startAvatar(room,portrait,signal,failed,onReaction){
+// アバターを原点に、奥の壁まで約3.3m。手前は画面に向けて開ける。
+function createInterior(){
+  const interior=new THREE.Group();
+  const cube=new THREE.BoxGeometry();
+  function box(color,x,y,z,w,h,d){
+    const mesh=new THREE.Mesh(cube,new THREE.MeshStandardMaterial({color}));
+    mesh.scale.set(w,h,d);
+    mesh.position.set(x,y,z);
+    interior.add(mesh);
+    return mesh;
+  }
+  box(0x718aa4,0,1.25,-3.35,2,2.5,.1);
+  box(0x9aaec3,0,2.55,-.65,2,.1,5.5);
+  box(0x766b69,0,-.06,-.65,2,.1,5.5);
+  for(let i=0;i<10;i++)
+    box(i%2?0x998783:0xa18e85,(i-4.5)*.19,-.01,-.65,.188,.02,5.5);
+  const trim=0xc3d3df;
+  for(const side of [-1,1]){
+    box(0x657d99,side,1.25,-.65,.1,2.5,5.5);
+    box(trim,side*.93,.05,-.65,.04,.1,5.5);
+  }
+  box(trim,0,.05,-3.27,1.9,.1,.06);
+
+  // 雪空と窓枠。外の雪をガラスから離し、桟越しに視差をつける。
+  const sky=new THREE.Mesh(new THREE.PlaneGeometry(1.45,1.44),
+    new THREE.MeshBasicMaterial({color:0xa6d6fa}));
+  sky.position.set(-.1,1.44,-3.28);
+  interior.add(sky);
+  const flakes=[];
+  for(let i=0;i<90;i++)
+    flakes.push(-.78+Math.random()*1.36,.78+Math.random()*1.32,-3.26+Math.random()*.07);
+  const snow=new THREE.BufferGeometry();
+  snow.setAttribute('position',new THREE.Float32BufferAttribute(flakes,3));
+  interior.add(new THREE.Points(snow,new THREE.PointsMaterial({size:.014})));
+  for(const x of [-.82,-.1,.62])box(trim,x,1.44,-3.15,.04,1.48,.07);
+  for(const y of [.72,1.65,2.16])box(trim,-.1,y,-3.15,1.48,.04,.07);
+  box(0xe0dbd7,-.1,.68,-3.1,1.6,.06,.26);
+  box(0xaf9587,-.04,2.28,-2.95,1.78,.035,.035);
+  for(const side of [-1,1]){
+    for(let i=0;i<9;i++){
+      const fold=box(i%2?0x8996bc:0xaebbd5,-.06+side*(.54+i*.038),
+        1.23,-2.95,.055,2.05,.04);
+      fold.rotation.y=side*(i%2?.7:-.7);
+      fold.rotation.z=-side*.045;
+    }
+  }
+  const glow=new THREE.PointLight(0xc1e6ff,4,4);
+  glow.position.set(-.32,1.52,-2.68);
+  interior.add(glow);
+  for(const [radius,color,y] of [[.82,0x526784,.013],[.76,0xb5bccd,.017],[.73,0x788eac,.021]]){
+    const rug=new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,.024,48),
+      new THREE.MeshStandardMaterial({color}));
+    rug.position.set(0,y,-1.03);
+    rug.scale.z=1.55;
+    interior.add(rug);
+  }
+  // 窓辺の小さな木製チェストと読書灯
+  box(0x846859,.61,.31,-2.37,.61,.62,.48);
+  for(const y of [.17,.45]){
+    box(0xb38f77,.61,y,-2.12,.56,.25,.03);
+    box(0xe1c292,.61,y,-2.09,.11,.025,.04);
+  }
+  box(0xd1bca0,.61,.78,-2.36,.04,.32,.04);
+  const shade=new THREE.Mesh(new THREE.CylinderGeometry(.11,.17,.21,24),
+    new THREE.MeshBasicMaterial({color:0xffdfb3}));
+  shade.position.set(.61,.99,-2.36);
+  const lamp=new THREE.PointLight(0xffbf81,.65,1.4);
+  lamp.position.set(.61,.86,-2.34);
+  interior.add(shade,lamp);
+  return interior;
+}
+
+export async function startAvatar(room,portrait,signal,failed,onReaction,isPlaying){
   const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Sendagaya_Shino.vrm',{signal});
   if(!response.ok)throw new Error('VRM HTTP '+response.status);
   const bytes=await response.arrayBuffer();
@@ -124,12 +197,13 @@ export async function startAvatar(room,portrait,signal,failed,onReaction){
   const loader=new GLTFLoader();
   loader.register(parser=>new VRMLoaderPlugin(parser));
   const gltf=await loader.parseAsync(bytes,'');
-  let renderer,request;
+  let renderer,request,interior;
   function dispose(){
     cancelAnimationFrame(request);
     portrait.hidden=false;
     renderer?.domElement.remove();
     VRMUtils.deepDispose(gltf.scene);
+    if(interior)VRMUtils.deepDispose(interior);
     renderer?.dispose();
     renderer?.forceContextLoss();
   }
@@ -153,14 +227,22 @@ export async function startAvatar(room,portrait,signal,failed,onReaction){
   const smile=['happy','joy'].find(name=>vrm.expressionManager.getExpression(name));
   const surprised=vrm.expressionManager.getExpression('surprised');
   const vowel=['aa','a'].find(name=>vrm.expressionManager.getExpression(name));
-  const motion=createMotion();
+  let acknowledgements=0;
+  const motion=createMotion(Math.random,()=>{
+    if(++acknowledgements%3===0)onReaction('ack');
+  });
   const scene=new THREE.Scene();
   const light=new THREE.DirectionalLight(0xfff5ec,2);
   light.position.set(1,2,3);
   scene.add(vrm.scene,new THREE.HemisphereLight(0xffffff,0xddeaff,1.7),light);
-  const camera=new THREE.OrthographicCamera();
+  interior=createInterior();
+  scene.add(interior);
+  scene.background=new THREE.Color(0x708aa5);
+  const camera=new THREE.PerspectiveCamera(50,1,.04,12);
+  const distance=1.55;
+  let halfHeight,halfWidth;
   const headY=bone('head').getWorldPosition(new THREE.Vector3()).y;
-  camera.position.set(0,headY-.29,3);
+  camera.position.set(0,headY-.29,distance);
   renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   const canvas=renderer.domElement;
@@ -175,11 +257,11 @@ export async function startAvatar(room,portrait,signal,failed,onReaction){
     const [left,right]=arms.map(arm=>project(arm.upper));
     const x=((event.clientX-rect.left)*2/rect.width-1);
     const y=1-(event.clientY-rect.top)*2/rect.height;
-    const dx=(x-head.x)*camera.right;
-    const down=(head.y-y)*camera.top;
-    const lateral=Math.abs(x-(left.x+right.x)/2)*camera.right;
-    const below=((left.y+right.y)/2-y)*camera.top;
-    const width=Math.abs(left.x-right.x)*camera.right/2;
+    const dx=(x-head.x)*halfWidth;
+    const down=(head.y-y)*halfHeight;
+    const lateral=Math.abs(x-(left.x+right.x)/2)*halfWidth;
+    const below=((left.y+right.y)/2-y)*halfHeight;
+    const width=Math.abs(left.x-right.x)*halfWidth/2;
     const zone=touchZone(dx,down,lateral,below,width);
     return zone?{zone,side:dx<0?-1:1}:null;
   }
@@ -222,7 +304,10 @@ export async function startAvatar(room,portrait,signal,failed,onReaction){
   function resize(){
     const w=room.clientWidth||1,h=room.clientHeight||1;
     const half=Math.max(.69,.33*h/w);
-    Object.assign(camera,{top:half,bottom:-half,left:-half*w/h,right:half*w/h});
+    halfHeight=half;
+    halfWidth=half*w/h;
+    camera.aspect=w/h;
+    camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(half/distance));
     camera.updateProjectionMatrix();
     renderer.setSize(w,h,false);
   }
@@ -251,7 +336,17 @@ export async function startAvatar(room,portrait,signal,failed,onReaction){
     try{
       const dt=Math.min(.05,Math.max(0,(now-last)/1000));
       last=now;
-      const target=(!room.hasAttribute('disabled')&&eye)||pointer||front;
+      const view=room.hasAttribute('disabled')?null:eye;
+      // 視点を平行移動し、投影中心を補正して z=0 の表示倍率とタッチ座標を保つ。
+      const gain=1-Math.exp(-12*dt);
+      const offset=value=>THREE.MathUtils.clamp(value/Math.max(100,view.z),-.45,.45);
+      camera.position.x+=((view?offset(view.x):0)-camera.position.x)*gain;
+      const centerY=headY-.29;
+      camera.position.y+=(centerY+(view?offset(view.y):0)-camera.position.y)*gain;
+      camera.projectionMatrix.elements[8]=-camera.position.x/halfWidth;
+      camera.projectionMatrix.elements[9]=-(camera.position.y-centerY)/halfHeight;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      const target=view||pointer||front;
       const pose=gaze.update(origin,target,dt);
       const m=motion.update(dt);
       spine.rotation.set(-m.bow,0,m.roll);
@@ -267,7 +362,10 @@ export async function startAvatar(room,portrait,signal,failed,onReaction){
         pose.headYawRad+m.yaw,m.tilt,'YXZ');
       if(surprised)vrm.expressionManager.setValue('surprised',m.startle);
       if(smile)vrm.expressionManager.setValue(smile,m.smile);
-      if(vowel)vrm.expressionManager.setValue(vowel,m.mouth);
+      if(vowel){
+        const lips=.68*Math.sin(now*.014)**2*(.82+.18*Math.sin(now*.009));
+        vrm.expressionManager.setValue(vowel,isPlaying?.()?lips:m.mouth);
+      }
       vrm.lookAt.yaw=pose.pupilX*90;
       vrm.lookAt.pitch=-pose.pupilY*90+THREE.MathUtils.radToDeg(.7*(m.dip+.45*m.bow));
       if(now>blink+100)blink=now+2800+Math.random()*2600;

@@ -6291,7 +6291,7 @@ function stopChibi() {
  * モデル取得・合成・再生に失敗したら例外を投げる（呼び出し側で
  * 端末音声へフォールバックする）。
  */
-async function speakChibi(text, voice, volume, onLoading, externalCtx) {
+async function speakChibi(text, voice, volume, onLoading, externalCtx, onPlayback) {
   const gen = ++generation;
   const ctx = ensureAudioCtx(externalCtx);
   void ctx.resume().catch(() => {});
@@ -6320,8 +6320,9 @@ async function speakChibi(text, voice, volume, onLoading, externalCtx) {
     currentSource = source;
     played = true;
     await new Promise((resolve) => {
-      source.onended = () => resolve();
+      source.onended = () => { onPlayback?.(false); resolve(); };
       source.start();
+      onPlayback?.(true);
     });
     if (currentSource === source) currentSource = null;
   }

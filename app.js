@@ -86,10 +86,14 @@ async function syncAvatar(){
   try{
     const {startAvatar}=await import('./avatar.mjs');
     if(session.signal.aborted)return;
-    await startAvatar(roomView,$('#tachieWrap'),session.signal,failed,showReaction);
-    session.signal.addEventListener('abort',restoreBubble,{once:true});
+    await startAvatar(roomView,$('#tachieWrap'),session.signal,failed,showReaction,()=>voicePlaying);
+    session.signal.addEventListener('abort',()=>{
+      restoreBubble();
+      if(speaking&&voiceOwner===session)stopSpeaking();
+    },{once:true});
     if(session.signal.aborted)return;
     session.ready=true;
+    showReaction("wave");
     refreshAvatarToggle();
   }catch{failed()}
 }
@@ -164,11 +168,15 @@ function restoreBubble(){
   if(reactionTimer!==null)bubble(previousLine);
 }
 function showReaction(zone){
+  if(zone==='ack'&&(document.hidden||busy||speaking||callMode||reactionTimer!==null))return;
   const text=$('#bubbleText');
   if(reactionTimer===null)previousLine=text.textContent;
   clearTimeout(reactionTimer);
-  text.textContent={head:'えへへ♪',cheek:'んっ、つんつんしないで〜',body:'わっ！',guard:'わっ、びっくりした！',wave:'こんにちは！'}[zone];
+  text.textContent={head:'えへへ♪',cheek:'んっ、つんつんしないで〜',body:'わっ！',guard:'わっ、びっくりした！',wave:'こんにちは！',ack:'うんうん。'}[zone];
   reactionTimer=setTimeout(restoreBubble,2600);
+  if(settings.tts&&!callMode&&!listening){
+    void speak(text.textContent,false,avatarSession).catch(()=>{});
+  }
 }
 function notice(t){$('#noticeText').textContent=t;$('#notice').hidden=false}
 $('#noticeOk').addEventListener('click',()=>{$('#notice').hidden=true});
@@ -199,6 +207,7 @@ $('#bubble').addEventListener('click',talk);
    - utterance は参照を保持する（GCで発話が消える既知の問題回避）。
    - onstart が来なければ「出なかった」ことを画面に出す（無言で失敗しない）。 */
 let speaking=false,ttsUnlocked=false,speakToken=0,ttsWarned=false;
+let voicePlaying=false,voiceOwner=null,cancelDevice=null;
 const liveUtterances=new Set();
 function jaVoice(){try{return speechSynthesis.getVoices().find(v=>v.lang&&v.lang.toLowerCase().startsWith('ja'))}catch{return null}}
 if('speechSynthesis' in window){try{speechSynthesis.getVoices();speechSynthesis.addEventListener('voiceschanged',()=>{try{speechSynthesis.getVoices()}catch{}})}catch{}}
@@ -215,14 +224,18 @@ function speakDevice(t,force){
   return new Promise(res=>{
     let started=false,remaining=chunks.length,done=false;
     const finish=ok=>{if(done)return;done=true;clearInterval(keepAlive);clearTimeout(noStart);
-      if(token===speakToken){speaking=false;updateVoiceUI()}res(ok)};
+      cancelDevice=null;
+      liveUtterances.clear();
+      if(token===speakToken){voicePlaying=false;speaking=false;updateVoiceUI()}res(ok)};
+    cancelDevice=()=>finish(false);
     const keepAlive=setInterval(()=>{try{if(speechSynthesis.paused)speechSynthesis.resume()}catch{}},3000);
     const noStart=setTimeout(()=>{
       if(!started&&token===speakToken){
         ttsUnlocked=false;
-        if(!ttsWarned){ttsWarned=true;
+        if(!voiceOwner&&!ttsWarned){ttsWarned=true;
           notice('声が出なかったよ。iPhoneのマナーモード（消音スイッチ）を解除して音量を上げ、吹き出し横の「読み上げ」ボタンか設定の「声を試す」をもう一度押してね。')}
         finish(false);
+        try{speechSynthesis.cancel()}catch{}
       }
     },2500);
     try{
@@ -236,10 +249,11 @@ function speakDevice(t,force){
       u.volume=force?Math.max(vol,0.8):vol; // テスト/オン直後は音量設定が0でも聞こえるように
       const v=jaVoice();if(v)u.voice=v;
       liveUtterances.add(u);
-      u.onstart=()=>{started=true;ttsUnlocked=true;ttsWarned=false};
+      u.onstart=()=>{if(done||token!==speakToken)return;voicePlaying=u.volume>0;started=true;ttsUnlocked=true;ttsWarned=false};
       u.onend=()=>{liveUtterances.delete(u);if(--remaining<=0)finish(started)};
       u.onerror=e=>{
         liveUtterances.delete(u);
+        if(done||token!==speakToken)return;
         if(e&&(e.error==='not-allowed'||e.error==='audio-busy'))ttsUnlocked=false;
         if(--remaining<=0)finish(started);
       };
@@ -249,6 +263,9 @@ function speakDevice(t,force){
 }
 function stopSpeaking(){
   speakToken++;
+  cancelDevice?.();
+  voiceOwner=null;
+  voicePlaying=false;
   try{speechSynthesis.cancel()}catch{}
   if(chibiModule)chibiModule.stopChibi();
   speaking=false;updateVoiceUI();
@@ -331,8 +348,10 @@ function cleanForChibi(t){
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu,'')
     .replace(/\s+/g,' ').trim();
 }
-async function speak(t,force){
+async function speak(t,force,owner=null){
   if(!force&&!settings.tts)return false;
+  if(speaking)stopSpeaking();
+  voiceOwner=owner;
   if(settings.voiceEngine!=='chibi')return speakDevice(t,force);
   if(force)chibiFailed=false;
   // 音声会話中はモデル未準備なら待たずに端末の音声で読む（会話を止めない）
@@ -352,7 +371,9 @@ async function speak(t,force){
     const played=await m.speakChibi(text,settings.chibiVoice==='yamato'?'yamato':'mio',
       force?Math.max(vol,0.8):vol,
       ()=>{if(!chibiReady)showVoiceToast('音声読み込み中…')},
-      voiceCtx);
+      voiceCtx,playing=>{
+        if(token===speakToken)voicePlaying=playing&&(force||vol>0);
+      });
     if(token!==speakToken)return false;
     chibiReady=true;chibiFailed=false;
     setChibiStatus('chibi-ttsの準備ができました。声は'+settings.chibiVoice+'です。');
@@ -361,13 +382,14 @@ async function speak(t,force){
     return played;
   }catch(e){
     if(token!==speakToken)return false;
+    voicePlaying=false;
     chibiReady=false;chibiFailed=true;
     const reason=e&&e.message?e.message:String(e);
     const msg='chibi-ttsで読み上げられなかったので端末の音声に切り替えました（'+reason+'）。';
     setChibiStatus(msg);
     showVoiceToast('');
     speaking=false;updateVoiceUI();
-    notice(msg+'もう一度タップすると端末の音声で読み上げます。設定でchibi-ttsを選び直すか「声を試す」で再試行できます。');
+    if(!owner)notice(msg+'もう一度タップすると端末の音声で読み上げます。設定でchibi-ttsを選び直すか「声を試す」で再試行できます。');
     return speakDevice(text,force);
   }
 }
@@ -675,6 +697,7 @@ function endCall(){
 }
 $('#call').addEventListener('click',()=>{
   if(callMode){endCall();bubble('通話を終わったよ。');return}
+  if(voiceOwner&&speaking)stopSpeaking();
   callMode=true;
   if(!settings.tts){settings.tts=true;saveSettings();refreshVoiceToggle()}
   if(settings.voiceEngine==='chibi'&&!chibiReady&&!chibiFailed)void preloadChibiVoice();
@@ -1831,6 +1854,10 @@ function renderSettingsSheet(msg){
     refreshAvatarToggle();
     $('#avatarToggle').onclick=()=>{
       settings.avatar3D=!settings.avatar3D;
+      if(settings.avatar3D&&settings.tts){
+        if(settings.voiceEngine==='chibi')ensureVoiceCtx();
+        else try{speechSynthesis.resume()}catch{}
+      }
       saveSettings();
       syncAvatar();
     };
