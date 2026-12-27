@@ -1,6 +1,6 @@
-import * as THREE from './vendor/avatar-lib.mjs?v=32';
+import * as THREE from './vendor/avatar-lib.mjs?v=33';
 const {GLTFLoader,VRMLoaderPlugin,VRMUtils}=THREE;
-import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=32';
+import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=33';
 
 // 各時刻の姿勢を絶対角で求め、フレームをまたいで回転を加算しない。
 function smooth(t){
@@ -117,16 +117,27 @@ function touchZone(dx,down,lateral,below,width){
 }
 
 // 同じ画像を使う複数のマテリアルには縮小結果を共有する。
-function limitTextures(scene){
+function limitTextures(scene,low=false){
+  const seen=new Set();
+  const maxSize=low?1024:1280;
   const scaled=new Map();
   scene.traverse(node=>{
     if(!node.material)return;
     for(const material of [node.material].flat()){
-      for(const texture of Object.values(material)){
+      // MToon の map は getter。実体は ShaderMaterial の uniforms にある。
+      const uniforms=Object.values(material.uniforms??{}).map(u=>u.value);
+      for(const texture of [...Object.values(material),...uniforms]){
         if(!texture?.isTexture)continue;
         const image=texture.image;
-        if(!image)continue;
-        const scale=1024/Math.max(image.width,image.height);
+        if(!image||seen.has(texture))continue;
+        seen.add(texture);
+        // 同梱 Three.js の LinearFilter / LinearMipmapLinearFilter。
+        // 色空間と拡大フィルタはローダーの指定を保持する。
+        texture.generateMipmaps=!low;
+        texture.minFilter=low?1006:1008;
+        texture.anisotropy=low?1:2;
+        texture.needsUpdate=true;
+        const scale=maxSize/Math.max(image.width,image.height);
         if(!(scale<1))continue;
         if(!scaled.has(image)){
           const small=document.createElement('canvas');
@@ -134,11 +145,12 @@ function limitTextures(scene){
           small.height=Math.max(1,Math.round(image.height*scale));
           const ctx=small.getContext('2d');
           if(!ctx)throw new Error('テクスチャ縮小用のメモリ不足');
+          ctx.imageSmoothingEnabled=true;
+          ctx.imageSmoothingQuality="high";
           ctx.drawImage(image,0,0,small.width,small.height);
           scaled.set(image,small);
         }
         texture.image=scaled.get(image);
-        texture.needsUpdate=true;
       }
     }
   });
@@ -238,7 +250,6 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   camera.position.set(0,centerY,distance);
   loading('WebGL初期化');
   renderer=new THREE.WebGLRenderer({alpha:true,antialias:false});
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
   const canvas=renderer.domElement;
   const gl=renderer.getContext();
   diag.gl=gl;
@@ -269,7 +280,7 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
     if(++attempts>2)return failed(new Error('WebGL切断が繰り返されました'));
     try{
       renderer.resetState();
-      renderer.setPixelRatio(1);
+      limitTextures(gltf.scene,true);
       resize();
       draw(performance.now());
     }catch(error){failed(error)}
@@ -337,6 +348,10 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
     camera.aspect=w/h;
     camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(half/distance));
     camera.updateProjectionMatrix();
+    // 大画面では従来の倍率を超える分だけを制限する。
+    const cap=Math.max(1.5,Math.min(1.75,Math.sqrt(1100000/(w*h))));
+    const ratio=attempts?1:Math.min(devicePixelRatio,cap);
+    if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio);
     renderer.setSize(w,h,false);
   }
   resize();

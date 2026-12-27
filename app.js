@@ -69,7 +69,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=32;
+const homeVersion=33;
 const debugPanel=$('#avatarDebug');
 debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');
@@ -136,7 +136,7 @@ async function syncAvatar(){
   const timeout=setTimeout(()=>failed(new DOMException('45秒経過','TimeoutError')),45000);
   session.signal.addEventListener('abort',()=>{clearTimeout(timeout);clearInterval(refresh)},{once:true});
   try{
-    const {startAvatar}=await import('./avatar.mjs?v=32');
+    const {startAvatar}=await import('./avatar.mjs?v=33');
     if(session.signal.aborted)return;
     let greeted=false;
     greetingPending=false;
@@ -180,7 +180,7 @@ function toggleRoomView(){
   roomView.requestPermissions().catch(()=>{});
 }
 window.addEventListener('pagehide',stopRoomView);
-import('./vendor/window-box-standalone.mjs?v=32').then(({WindowBoxElement,createBrowserSources})=>{
+import('./vendor/window-box-standalone.mjs?v=33').then(({WindowBoxElement,createBrowserSources})=>{
   const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
   WindowBoxElement.registerDefaultSources(({engine,device,onSourceError})=>{
     const suite=createBrowserSources({
@@ -367,7 +367,7 @@ function loadChibiModule(){
     // 通常スクリプトとして読み込む（動的importに依存しない）
     chibiModulePromise=new Promise((res,rej)=>{
       const sc=document.createElement('script');
-      sc.src='chibi.js?v=32';
+      sc.src='chibi.js?v=33';
       sc.onload=()=>{
         if(window.ChibiTTS){chibiModule=window.ChibiTTS;res(chibiModule)}
         else rej(new Error('chibi.jsを読み込めませんでした'));
