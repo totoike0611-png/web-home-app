@@ -1,6 +1,6 @@
-import * as THREE from './vendor/avatar-lib.mjs?v=28';
+import * as THREE from './vendor/avatar-lib.mjs?v=29';
 const {GLTFLoader,VRMLoaderPlugin,VRMUtils}=THREE;
-import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=28';
+import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=29';
 
 // 各時刻の姿勢を絶対角で求め、フレームをまたいで回転を加算しない。
 function smooth(t){
@@ -181,7 +181,36 @@ function createInterior(){
   return interior;
 }
 
-export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,loading=()=>{}){
+// 同じ画像を使う複数のマテリアルには縮小結果を共有する。
+function limitTextures(scene){
+  const scaled=new Map();
+  scene.traverse(node=>{
+    if(!node.material)return;
+    for(const material of [node.material].flat()){
+      for(const texture of Object.values(material)){
+        if(!texture?.isTexture)continue;
+        const image=texture.image;
+        if(!image)continue;
+        const scale=1024/Math.max(image.width,image.height);
+        if(!(scale<1))continue;
+        if(!scaled.has(image)){
+          const small=document.createElement('canvas');
+          small.width=Math.max(1,Math.round(image.width*scale));
+          small.height=Math.max(1,Math.round(image.height*scale));
+          const ctx=small.getContext('2d');
+          if(!ctx)throw new Error('テクスチャ縮小用のメモリ不足');
+          ctx.drawImage(image,0,0,small.width,small.height);
+          scaled.set(image,small);
+        }
+        texture.image=scaled.get(image);
+        texture.needsUpdate=true;
+      }
+    }
+  });
+  for(const image of scaled.keys())image.close?.();
+}
+
+export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,loading=()=>{},ready=()=>{}){
   loading('モデル取得');
   const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Sendagaya_Shino.vrm',{signal});
   if(!response.ok)throw new Error('VRM HTTP '+response.status);
@@ -191,8 +220,11 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   const loader=new GLTFLoader();
   loader.register(parser=>new VRMLoaderPlugin(parser));
   const gltf=await loader.parseAsync(bytes,'');
-  let renderer,request,interior;
+  let renderer,request,interior,restoreTimer;
+  let recovering=false,attempts=0;
+
   function dispose(){
+    clearTimeout(restoreTimer);
     cancelAnimationFrame(request);
 
     renderer?.domElement.remove();
@@ -207,6 +239,8 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
     return;
   }
   signal.addEventListener('abort',dispose,{once:true});
+  loading('テクスチャ調整');
+  limitTextures(gltf.scene);
   const vrm=gltf.userData.vrm;
   VRMUtils.rotateVRM0(vrm);
   const bone=name=>vrm.humanoid.getNormalizedBoneNode(name);
@@ -238,11 +272,37 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   const headY=bone('head').getWorldPosition(new THREE.Vector3()).y;
   camera.position.set(0,headY-.29,distance);
   loading('WebGL初期化');
-  renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
-  renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  renderer=new THREE.WebGLRenderer({alpha:false,antialias:false});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
   const canvas=renderer.domElement;
   renderer.debug.onShaderError=(gl,program)=>{throw new Error(gl.getProgramInfoLog(program)||'シェーダーのリンク失敗')};
-  canvas.addEventListener('webglcontextlost',failed,{signal});
+  function waitForRestore(){
+    if(recovering||signal.aborted)return;
+    recovering=true;
+    cancelAnimationFrame(request);
+    request=null;
+    canvas.style.visibility='hidden';
+    loading('WebGL切断・復旧待ち');
+    restoreTimer=setTimeout(()=>failed(new Error('15秒以内に復旧しませんでした')),15000);
+  }
+  canvas.addEventListener('webglcontextlost',event=>{
+    event.preventDefault();
+    waitForRestore();
+  },{signal});
+  // Three.js の復旧リスナーが GPU 状態を再構築した後に再描画する。
+  canvas.addEventListener('webglcontextrestored',()=>{
+    if(!recovering)return;
+    clearTimeout(restoreTimer);
+    recovering=false;
+    loading('WebGL復旧');
+    if(++attempts>2)return failed(new Error('WebGL切断が繰り返されました'));
+    try{
+      renderer.resetState();
+      renderer.setPixelRatio(1);
+      resize();
+      draw(performance.now());
+    }catch(error){failed(error)}
+  },{signal});
   canvas.className='avatar3d';
   const project=node=>node.getWorldPosition(new THREE.Vector3()).project(camera);
   function hit(event){
@@ -308,7 +368,7 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
     renderer.setSize(w,h,false);
   }
   resize();
-  const observer=new ResizeObserver(()=>{try{resize()}catch(error){failed(error)}});
+  const observer=new ResizeObserver(()=>{try{if(!recovering)resize()}catch(error){failed(error)}});
   observer.observe(layer);
   signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
 
@@ -329,6 +389,7 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   },{signal});
   let last=performance.now(),blink=last+3000;
   function draw(now){
+    if(recovering||signal.aborted)return;
     try{
       const dt=Math.min(.05,Math.max(0,(now-last)/1000));
       last=now;
@@ -368,13 +429,19 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
       vrm.expressionManager.setValue('blink',Math.max(m.squint,1-Math.abs(now-blink)/100));
       vrm.update(dt);
       renderer.render(scene,camera);
+      if(renderer.getContext().isContextLost())return waitForRestore();
       if(!request){
         const rect=canvas.getBoundingClientRect();
-        if(!rect.width||!rect.height||!canvas.width||!canvas.height||!renderer.info.render.calls||renderer.getContext().isContextLost())
+        if(!rect.width||!rect.height||!canvas.width||!canvas.height||!renderer.info.render.calls)
           throw new Error('初回描画に失敗しました');
+        canvas.style.visibility='';
+        ready();
       }
       request=requestAnimationFrame(draw);
-    }catch(error){failed(error)}
+    }catch(error){
+      if(renderer.getContext().isContextLost())waitForRestore();
+      else failed(error);
+    }
   }
   loading('描画');
   draw(last);

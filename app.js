@@ -61,7 +61,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=28;
+const homeVersion=29;
 const avatarStatus=$('#avatarStatus');
 const retryAvatar=$('#avatarStatus button');
 let avatarSession=null;
@@ -84,8 +84,7 @@ async function syncAvatar(){
     session.abort();
     avatarSession=null;
     console.warn('3Dアバター',phase,error);
-    const reason=error?.type==='webglcontextlost'?'WebGL切断':
-      phase+'失敗：'+(error?.name==='TimeoutError'?'45秒経過':error?.message||String(error));
+    const reason=phase+'失敗：'+(error?.name==='TimeoutError'?'45秒経過':error?.message||String(error));
     avatarMessage('3Dアバターを表示できません（'+reason+'）',true);
     // 失敗した依存モジュールも含めて再取得するには文書ごと開き直す。
     const reload=phase==='ライブラリ取得';
@@ -94,17 +93,20 @@ async function syncAvatar(){
   const timeout=setTimeout(()=>failed(new DOMException('45s','TimeoutError')),45000);
   session.signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
   try{
-    const {startAvatar}=await import('./avatar.mjs?v=28');
+    const {startAvatar}=await import('./avatar.mjs?v=29');
     if(session.signal.aborted)return;
-    await startAvatar(roomView,$('#avatarLayer'),session.signal,failed,showReaction,()=>voicePlaying,loading);
+    let greeted=false;
+    function ready(){
+      avatarMessage('');
+      if(!greeted)showReaction("wave",true);
+      greeted=true;
+    }
+    await startAvatar(roomView,$('#avatarLayer'),session.signal,failed,showReaction,()=>voicePlaying,loading,ready);
     session.signal.addEventListener('abort',()=>{
       restoreBubble();
       if(speaking&&voiceOwner===session)stopSpeaking();
     },{once:true});
-    if(session.signal.aborted)return;
-    avatarMessage('');
 
-    showReaction("wave",true);
   }catch(error){failed(error)}finally{clearTimeout(timeout)}
 }
 let roomReady=false;
@@ -131,7 +133,7 @@ function toggleRoomView(){
   roomView.requestPermissions().catch(()=>{});
 }
 window.addEventListener('pagehide',stopRoomView);
-import('./vendor/window-box-standalone.mjs?v=28').then(({WindowBoxElement,createBrowserSources})=>{
+import('./vendor/window-box-standalone.mjs?v=29').then(({WindowBoxElement,createBrowserSources})=>{
   const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
   WindowBoxElement.registerDefaultSources(({engine,device,onSourceError})=>{
     const suite=createBrowserSources({
@@ -298,7 +300,7 @@ function loadChibiModule(){
     // 通常スクリプトとして読み込む（動的importに依存しない）
     chibiModulePromise=new Promise((res,rej)=>{
       const sc=document.createElement('script');
-      sc.src='chibi.js?v=28';
+      sc.src='chibi.js?v=29';
       sc.onload=()=>{
         if(window.ChibiTTS){chibiModule=window.ChibiTTS;res(chibiModule)}
         else rej(new Error('chibi.jsを読み込めませんでした'));
