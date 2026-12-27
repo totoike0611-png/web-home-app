@@ -12,10 +12,10 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=35">
+<link rel="stylesheet" href="style.css?v=36">
 </head>
 <body>
-<div id="avatarDebug"><div id="layoutDebug"></div><div id="renderDebug">v35 起動待ち</div></div>
+<div id="avatarDebug"><div id="layoutDebug"></div><div id="renderDebug">v36 起動待ち</div></div>
 <div id="app">
   <div id="avatarLayer"></div>
   <window-box id="roomView" disabled mode="auto" room="none" aria-hidden="true">
@@ -26,13 +26,6 @@
     <div id="avatarStatus"><span role="status">3Dアバターを読み込み中…</span> <button type="button" hidden>再試行</button></div>
   </div>
   <header>
-    <div id="playerRow">
-      <div id="starTile" aria-hidden="true">★</div>
-      <div id="playerPlate" class="hand-panel">
-        <div id="playerTop"><span id="playerName">あなた</span><span id="lvBadge">Lv.1</span></div>
-        <div id="expRow"><div id="expBar"><i id="exp"></i></div><span id="loginDays">通算0日</span></div>
-      </div>
-    </div>
     <div id="headRow">
       <div id="clockBox">
         <div id="date">----</div>
@@ -44,7 +37,7 @@
           <span id="weatherIcon" aria-hidden="true"></span>
           <span class="hpText"><small id="weatherCity">天気</small><b id="weatherMain">取得中…</b></span>
         </button>
-        <button id="stepsPanel" class="hand-panel" aria-label="健康（今日の歩数）を見る">
+        <button id="stepsPanel" data-act="health" class="hand-panel" aria-label="健康（今日の歩数）を見る">
           <span id="footIcon" aria-hidden="true">👣</span>
           <span class="hpText"><small>今日の歩数</small><b id="stepsBadge">— 歩</b></span>
         </button>
@@ -118,6 +111,6 @@
 </div>
 <script src="icons.js?v=33"></script>
 
-<script src="app.js?v=35"></script>
+<script src="app.js?v=36"></script>
 </body>
 </html>

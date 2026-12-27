@@ -87,7 +87,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=35;
+const homeVersion=36;
 const debugPanel=$('#avatarDebug');
 debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');
@@ -530,13 +530,7 @@ setInterval(()=>{
   bubble(t);if(settings.tts)speak(t);
 },240000);
 
-/* ---------- 時計・レベル ---------- */
-function loginDays(){
-  const first=store.get('firstDay',null);
-  const today=new Date();today.setHours(0,0,0,0);
-  if(!first){store.set('firstDay',today.toISOString());return 0}
-  return Math.max(0,Math.round((today-new Date(first))/86400000));
-}
+/* ---------- 時計 ---------- */
 function tick(){
   const d=new Date();
   const hh=String(d.getHours()).padStart(2,'0'),mm=String(d.getMinutes()).padStart(2,'0');
@@ -544,14 +538,8 @@ function tick(){
   $('#seconds').textContent=String(d.getSeconds()).padStart(2,'0');
   $('#secFill').style.width=(d.getSeconds()/59*100)+'%';
   $('#date').textContent=`${d.getMonth()+1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）`;
-  const days=loginDays();
-  $('#lvBadge').textContent='Lv.'+(1+days);
-  $('#loginDays').textContent='通算'+days+'日';
-  $('#exp').style.width=((days%7)/7*100)+'%';
-
 }
 setInterval(tick,1000);tick();
-$('#playerName').textContent=settings.playerName||'あなた';
 $('#bubbleName').textContent=settings.charName||"μ's";
 
 /* ---------- 天気 ---------- */
@@ -872,7 +860,7 @@ $('#rightNav').innerHTML=
   sideBtn('お知らせ','clock','notice');
 updateMailBadge();
 const dockItems=[
-  ['home','maps','ホーム'],['weather','weather','天気'],['health','photos','健康'],
+  ['home','maps','ホーム'],['weather','weather','天気'],
   ['stocks','calculator','株価'],['log','notes','ログ'],['settings','settings','設定']
 ];
 $('#dock').innerHTML=dockItems.map(d=>
@@ -1885,7 +1873,7 @@ function renderSettingsSheet(msg){
       const p=$('#sPlayer').value.trim(),c=$('#sChar').value.trim();
       if(!p||!c){$('#nameError').textContent='名前を空にはできないよ。';return}
       settings.playerName=p;settings.charName=c;saveSettings();
-      $('#playerName').textContent=p;$('#bubbleName').textContent=c;
+      $('#bubbleName').textContent=c;
       bubble('名前を保存したよ♪');renderSettingsSheet('名前を保存したよ♪');
     };
     $('#cityForm').onsubmit=async e=>{
