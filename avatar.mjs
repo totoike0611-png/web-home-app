@@ -1,7 +1,6 @@
-import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
-import {CompanionGazeController} from './vendor/window-box-standalone.mjs';
+import * as THREE from './vendor/avatar-lib.mjs?v=28';
+const {GLTFLoader,VRMLoaderPlugin,VRMUtils}=THREE;
+import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=28';
 
 // 各時刻の姿勢を絶対角で求め、フレームをまたいで回転を加算しない。
 function smooth(t){
@@ -182,18 +181,20 @@ function createInterior(){
   return interior;
 }
 
-export async function startAvatar(room,portrait,signal,failed,onReaction,isPlaying){
+export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,loading=()=>{}){
+  loading('モデル取得');
   const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Sendagaya_Shino.vrm',{signal});
   if(!response.ok)throw new Error('VRM HTTP '+response.status);
   const bytes=await response.arrayBuffer();
-  signal.throwIfAborted();
+  if(signal.aborted)return;
+  loading('モデル解析');
   const loader=new GLTFLoader();
   loader.register(parser=>new VRMLoaderPlugin(parser));
   const gltf=await loader.parseAsync(bytes,'');
   let renderer,request,interior;
   function dispose(){
     cancelAnimationFrame(request);
-    portrait.hidden=false;
+
     renderer?.domElement.remove();
     VRMUtils.deepDispose(gltf.scene);
     if(interior)VRMUtils.deepDispose(interior);
@@ -236,10 +237,11 @@ export async function startAvatar(room,portrait,signal,failed,onReaction,isPlayi
   let halfHeight,halfWidth;
   const headY=bone('head').getWorldPosition(new THREE.Vector3()).y;
   camera.position.set(0,headY-.29,distance);
+  loading('WebGL初期化');
   renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   const canvas=renderer.domElement;
-  canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:auto';
+  renderer.debug.onShaderError=(gl,program)=>{throw new Error(gl.getProgramInfoLog(program)||'シェーダーのリンク失敗')};
   canvas.addEventListener('webglcontextlost',failed,{signal});
   canvas.className='avatar3d';
   const project=node=>node.getWorldPosition(new THREE.Vector3()).project(camera);
@@ -293,9 +295,10 @@ export async function startAvatar(room,portrait,signal,failed,onReaction,isPlayi
   }
   room.classList.add('avatar-active');
   signal.addEventListener('abort',()=>room.classList.remove('avatar-active'),{once:true});
-  portrait.after(canvas);
+  layer.append(canvas);
   function resize(){
-    const w=room.clientWidth||1,h=room.clientHeight||1;
+    const w=layer.clientWidth,h=layer.clientHeight;
+    if(!w||!h)throw new Error('表示領域が 0px です');
     const half=Math.max(.69,.33*h/w);
     halfHeight=half;
     halfWidth=half*w/h;
@@ -305,8 +308,8 @@ export async function startAvatar(room,portrait,signal,failed,onReaction,isPlayi
     renderer.setSize(w,h,false);
   }
   resize();
-  const observer=new ResizeObserver(resize);
-  observer.observe(room);
+  const observer=new ResizeObserver(()=>{try{resize()}catch(error){failed(error)}});
+  observer.observe(layer);
   signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
 
   const gaze=new CompanionGazeController({eyeLineOffset:0});
@@ -365,9 +368,14 @@ export async function startAvatar(room,portrait,signal,failed,onReaction,isPlayi
       vrm.expressionManager.setValue('blink',Math.max(m.squint,1-Math.abs(now-blink)/100));
       vrm.update(dt);
       renderer.render(scene,camera);
-      portrait.hidden=true;
+      if(!request){
+        const rect=canvas.getBoundingClientRect();
+        if(!rect.width||!rect.height||!canvas.width||!canvas.height||!renderer.info.render.calls||renderer.getContext().isContextLost())
+          throw new Error('初回描画に失敗しました');
+      }
       request=requestAnimationFrame(draw);
-    }catch{failed()}
+    }catch(error){failed(error)}
   }
+  loading('描画');
   draw(last);
 }

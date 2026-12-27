@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s);
 /* ---------- 画面の高さ合わせ（iPhoneで上/下に寄る対策） ----------
    ホーム画面追加時(standalone)は100dvh/innerHeightがステータスバー分だけ
    画面より短くなることがあるため、実画面の高さ(screen)まで伸ばす。
-   ただし上端に固定したまま伸ばすと下部（吹き出し・ドック）や立ち絵が
+   ただし上端に固定したまま伸ばすと下部（吹き出し・ドック）やアバターが
    下に寄りすぎるため、伸ばした分の半分だけ全体を上へずらして上下中央に置く。
    キーボード表示中はvisualViewportの高さに合わせて入力欄を隠さない。 */
 (function fitAppHeight(){
@@ -42,21 +42,15 @@ const store={
   set(k,v){try{localStorage.setItem('homeapp:'+k,JSON.stringify(v))}catch{}}
 };
 let settings=Object.assign({
-  provider:'auto',tts:true,side:false,city:'東京',lat:35.6762,lon:139.6503,
+  provider:'auto',tts:true,city:'東京',lat:35.6762,lon:139.6503,
   desktopUrl:'',macUrl:'',customUrl:'https://api.openai.com/v1',customKey:'',customModel:'gpt-4o-mini',
   openaiKey:'',openaiModel:'gpt-4o-mini',xaiKey:'',xaiModel:'grok-4',
   claudeKey:'',claudeModel:'claude-sonnet-4-5',geminiKey:'',geminiModel:'gemini-2.5-flash',
   desktopModel:'qwen3.5-4b',macModel:'qwen3.5-2b',stepsGoal:8000,
   playerName:'あなた',charName:"μ's",bgmVolume:0.35,bgmMuted:false,
-  avatar3D:true,tachieStyle:'ghost',tachieOutfit:'pajama',voiceEngine:'device',chibiVoice:'mio',
+  voiceEngine:'device',chibiVoice:'mio',
   voiceVolume:1,proactive:true,gmailClientId:''
 },store.get('settings',{}));
-// 旧版では既定の false も保存されるため、一度だけオンに移行する。
-if(!settings.avatarDefaultMigrated){
-  settings.avatar3D=true;
-  settings.avatarDefaultMigrated=true;
-  saveSettings();
-}
 if(settings.customKey&&!settings.openaiKey){settings.openaiKey=settings.customKey;settings.openaiModel=settings.customModel||settings.openaiModel}
 if(settings.provider==='custom')settings.provider='chatgpt';
 let log=store.get('chatlog',[]);
@@ -67,48 +61,52 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-let avatarSession=null,avatarFailed=false;
-function refreshAvatarToggle(){
-  const button=$('#avatarToggle');
-  if(!button)return;
-  const on=settings.avatar3D&&!avatarFailed;
-  button.classList.toggle('pink',on);
-  button.setAttribute('aria-pressed',String(on));
-  button.textContent='3Dアバター '+(on?(avatarSession?.ready?'オン':'読み込み中…'):avatarFailed?'再試行':'オフ');
+const homeVersion=28;
+const avatarStatus=$('#avatarStatus');
+const retryAvatar=$('#avatarStatus button');
+let avatarSession=null;
+function avatarMessage(message,retry=false){
+  avatarStatus.hidden=!message;
+  $('#avatarStatus span').textContent=message;
+  retryAvatar.hidden=!retry;
 }
 async function syncAvatar(){
   avatarSession?.abort();
-  avatarSession=null;
-  refreshAvatarToggle();
-  $('#tachieWrap').hidden=settings.avatar3D;
-  if(!settings.avatar3D)return;
   const session=avatarSession=new AbortController();
-  function failed(){
+  let phase='ライブラリ取得';
+  function loading(step){
+    phase=step;
+    avatarMessage('3Dアバターを読み込み中（'+phase+'）');
+  }
+  loading(phase);
+  function failed(error){
     if(session.signal.aborted)return;
-    avatarFailed=true;
     session.abort();
     avatarSession=null;
-    $('#tachieWrap').hidden=false;
-    refreshAvatarToggle();
-    notice('3Dアバターを表示できないため、2D立ち絵に戻しました。');
+    console.warn('3Dアバター',phase,error);
+    const reason=error?.type==='webglcontextlost'?'WebGL切断':
+      phase+'失敗：'+(error?.name==='TimeoutError'?'45秒経過':error?.message||String(error));
+    avatarMessage('3Dアバターを表示できません（'+reason+'）',true);
+    // 失敗した依存モジュールも含めて再取得するには文書ごと開き直す。
+    const reload=phase==='ライブラリ取得';
+    retryAvatar.onclick=()=>reload?location.reload():syncAvatar();
   }
-  const timeout=setTimeout(failed,45000);
+  const timeout=setTimeout(()=>failed(new DOMException('45s','TimeoutError')),45000);
   session.signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
   try{
-    const {startAvatar}=await import('./avatar.mjs');
+    const {startAvatar}=await import('./avatar.mjs?v=28');
     if(session.signal.aborted)return;
-    await startAvatar(roomView,$('#tachieWrap'),session.signal,failed,showReaction,()=>voicePlaying);
+    await startAvatar(roomView,$('#avatarLayer'),session.signal,failed,showReaction,()=>voicePlaying,loading);
     session.signal.addEventListener('abort',()=>{
       restoreBubble();
       if(speaking&&voiceOwner===session)stopSpeaking();
     },{once:true});
     if(session.signal.aborted)return;
-    session.ready=true;
+    avatarMessage('');
+
     showReaction("wave",true);
-    refreshAvatarToggle();
-  }catch{failed()}finally{clearTimeout(timeout)}
+  }catch(error){failed(error)}finally{clearTimeout(timeout)}
 }
-syncAvatar();
 let roomReady=false;
 function refreshRoomToggle(){
   const button=$('#roomToggle');
@@ -121,20 +119,19 @@ function refreshRoomToggle(){
 }
 function stopRoomView(){
   roomView.setAttribute('disabled','');
-  $('#bg').style.removeProperty('transform');
   refreshRoomToggle();
 }
 function toggleRoomView(){
   if(!roomReady)return;
   if(!roomView.disabled)return stopRoomView();
-  roomView.classList.add('idle');
+
   roomView.disabled=false;
   refreshRoomToggle();
   // 入力は独立して動作する。片方の拒否で他方を止めない。
   roomView.requestPermissions().catch(()=>{});
 }
 window.addEventListener('pagehide',stopRoomView);
-import('./vendor/window-box-standalone.mjs').then(({WindowBoxElement,createBrowserSources,computeLayerShift})=>{
+import('./vendor/window-box-standalone.mjs?v=28').then(({WindowBoxElement,createBrowserSources})=>{
   const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
   WindowBoxElement.registerDefaultSources(({engine,device,onSourceError})=>{
     const suite=createBrowserSources({
@@ -149,24 +146,10 @@ import('./vendor/window-box-standalone.mjs').then(({WindowBoxElement,createBrows
     return {...suite,sources:[suite.camera,suite.gyro]};
   });
   roomView.addEventListener('wb-source-error',event=>event.preventDefault());
-  const bg=$('#bg'),depth=Number(bg.parentElement.dataset.depth);
-  roomView.addEventListener('wb-frame',({detail:frame})=>{
-    const idle=frame.activeSource==='idle';
-    roomView.classList.toggle('idle',idle);
-    if(idle){
-      bg.style.removeProperty('transform');
-      return;
-    }
-    // 奥のレイヤーの縮小と移動で画面端に隙間が出ない分だけ補う。
-    const {scale,shiftXMm,shiftYMm}=computeLayerShift(frame.eye,depth);
-    const margin=Math.max(Math.abs(shiftXMm/frame.screenWidthMm),Math.abs(shiftYMm/frame.screenHeightMm));
-    bg.style.transform='scale('+((1+2*margin)/scale)+')';
-  });
   roomReady=roomView instanceof WindowBoxElement && !!window.ResizeObserver;
   refreshRoomToggle();
-}).catch(()=>stopRoomView());
+}).catch(error=>{console.warn('視線・視差',error);stopRoomView()});
 
-if(window.BG_ROOM)$('#bg').src=window.BG_ROOM;
 function iconImg(name){return `<img src="${ICONS[name]||''}" alt="" draggable="false">`}
 function saveSettings(){store.set('settings',settings)}
 let reactionTimer=null,previousLine;
@@ -199,16 +182,8 @@ function showReaction(zone,automatic=zone==='ack'){
 function notice(t){$('#noticeText').textContent=t;$('#notice').hidden=false}
 $('#noticeOk').addEventListener('click',()=>{$('#notice').hidden=true});
 
-/* ---------- 立ち絵（正面/横向き） ---------- */
-function setPose(side){
-  settings.side=!!side;
-  $('#tachieFront').classList.toggle('on',!side);
-  $('#tachieSide').classList.toggle('on',!!side);
-}
-setPose(settings.side);
 function talk(){
   if(callMode||busy||speaking)return;
-  setPose(!settings.side);saveSettings();
   const t=lines[lineIdx++%lines.length];
   bubble(t);if(settings.tts)speak(t);
 }
@@ -323,7 +298,7 @@ function loadChibiModule(){
     // 通常スクリプトとして読み込む（動的importに依存しない）
     chibiModulePromise=new Promise((res,rej)=>{
       const sc=document.createElement('script');
-      sc.src='chibi.js';
+      sc.src='chibi.js?v=28';
       sc.onload=()=>{
         if(window.ChibiTTS){chibiModule=window.ChibiTTS;res(chibiModule)}
         else rej(new Error('chibi.jsを読み込めませんでした'));
@@ -667,7 +642,6 @@ async function send(text){
   addLog('user',text);
   const auto=settings.provider==='auto';
   const first=route(text);
-  setPose(true);
   bubble(AI_NAMES[first]+'に振りました。考え中…');
   updateVoiceUI();
   const order=[first];
@@ -682,7 +656,6 @@ async function send(text){
   }else if(!reply){used='offline';reply=offlineReply(text)+(lastErr?'\n（接続できませんでした: '+lastErr.message+'）':'')}
   else if(used!==first)reply+='\n（'+AI_NAMES[first]+'に接続できなかったので'+AI_NAMES[used]+'が答えたよ）';
   addLog('assistant',reply,AI_NAMES[used]);
-  setPose(false);
   bubble(reply);
   if(prompt)await prompt;
   busy=false;$('#send').disabled=false;
@@ -690,7 +663,7 @@ async function send(text){
   if(call===(callMode?recognition:null))await speak(reply);
 }
 $('#chatbar').addEventListener('submit',e=>{e.preventDefault();send()});
-$('#input').addEventListener('focus',()=>{setChatOpen(true);setPose(false)});
+$('#input').addEventListener('focus',()=>{setChatOpen(true)});
 
 /* ---------- 音声通話（連続会話） ---------- */
 let recognition=null,callMode=false,listening=false;
@@ -1695,52 +1668,7 @@ setInterval(()=>{ /* 1時間ごとの自動更新（連携が有効な間だけ�
   if(gmailToken&&Date.now()<gmailTokenExp&&(!mail?.updatedAt||Date.now()-new Date(mail.updatedAt)>3600000))fetchMail();
 },60000);
 
-/* ---------- 設定シート（元画面と同様：基本／立ち絵タブ） ---------- */
-const TACHIE_STYLES=[
-  ['coalowl','coalowl風','ゆるい手描き線とフラットな色'],['toumei','透明感アニメ塗り','銀髪ロング・白ワンピース'],
-  ['cel','王道セルアニメ塗り','茶髪ポニーテール・セーラー服'],['pastel','パステルかわいい系','ピンクツインテール・フリルドレス'],
-  ['sharp','シャープクール系','黒髪姫カット・黒ジャケット'],['softbrush','ソフトブラシ塗り','金髪ウェーブ・ニットとロングスカート'],
-  ['elegant','エレガントセミ厚塗り','紫髪お団子・ロングドレス'],['idol','アイドルポップ系','水色ボブ・アイドル衣装'],
-  ['fantasy','ライトファンタジー系','緑髪エルフ・ローブドレス'],['modern','モダンカジュアル系','オレンジショート・パーカー'],
-  ['watercolor','水彩風ソフト系','藍髪・羽織と白ワンピース'],['shounen','爽やか少年','茶髪・黄色パーカーでピース'],
-  ['ouji','王子様','金髪・青い礼装でお辞儀'],['butler','執事','黒髪・燕尾服でおもてなし'],
-  ['vampire','吸血鬼','黒髪・マントを翻す青年'],['ookami','狼獣人','灰髪狼耳・ファージャケット'],
-  ['kitsune','狐耳少年','白髪狐耳・和風羽織'],['elfboy','エルフ少年','銀髪・青いローブと杖'],
-  ['robot','ロボット娘','白×水色メカ・浮遊ポーズ'],['ghost','幽霊娘','淡い青白・ふわふわ浮遊'],
-  ['dragon','ドラゴン少年','赤髪・角と翼と尻尾'],['oz','サマーウォーズ風','すっきりした線と平坦なセル塗り'],
-  ['shinkai','新海誠風','澄んだ光と透明感のある塗り'],['mv','MV風','水彩スケッチの線と不敵な笑み'],
-  ['kyoani','京都アニメーション風','丸い顔立ちと透明感のある塗り'],['trigger','TRIGGER風','太い線と鮮やかな色'],
-  ['bob','黒髪ショートボブ','黒ドレスの歴代キャラ'],['teal','青緑ツインテール','ひまわり飾りの歴代キャラ'],
-  ['classic','最初のソシャゲ風','金髪ツインテールのアイドルドレス']
-];
-const TACHIE_OUTFITS=[['pajama','チェック柄パジャマ','ブルーグレーの上下＋テディベア'],['tee','白リンガーT','黒スパッツ＋白スニーカー']];
-let tachieLoading=null,tachieLoaded=false;
-function loadTachieImages(){
-  if(tachieLoaded)return Promise.resolve(true);
-  if(!tachieLoading)tachieLoading=Promise.all(
-    Array.from({length:11},(_,i)=>new Promise((res,rej)=>{
-      const s=document.createElement('script');s.src=`tachie${i+1}.js`;
-      s.onload=res;s.onerror=rej;document.head.appendChild(s);
-    }))
-  ).then(()=>{tachieLoaded=!!window.TACHIE_IMAGES;return tachieLoaded})
-   .catch(()=>{tachieLoading=null;return false});
-  return tachieLoading;
-}
-async function applyTachie(){
-  const style=settings.tachieStyle||'ghost',outfit=settings.tachieOutfit||'pajama';
-  if(style==='ghost'&&!window.TACHIE_IMAGES)return; /* 初期表示は同梱の幽霊娘PNGのまま */
-  if(await loadTachieImages()){
-    const pair=window.TACHIE_IMAGES[style]?.[outfit];
-    if(pair){$('#tachieFront').src=pair[0];$('#tachieSide').src=pair[1]}
-  }
-}
-function tachieCard(selected,label,note,thumb,attrs){
-  return `<button type="button" class="tachieCard${selected?' sel':''}" ${attrs} aria-pressed="${selected}" aria-label="${esc(label)}にする">
-    <span class="tachieThumb">${thumb?`<img src="${thumb}" alt="" draggable="false">`:''}${selected?'<span class="tachieCheck">✓</span>':''}</span>
-    <span class="tachieCardBody"><b>${esc(label)}</b><small>${esc(note)}</small></span>
-  </button>`;
-}
-let settingsTab='basic',watchGroup='保有';
+let watchGroup='保有';
 function clearAppData(){
   if(!confirm('この端末の本アプリの設定、APIキー、会話、予定、メール情報、歩数、旧形式を含む銘柄データなどをすべて消去します。元に戻せません。消去しますか？'))return;
   try{
@@ -1757,61 +1685,19 @@ function clearAppData(){
   location.reload();
 }
 function renderSettingsSheet(msg){
-  const tab=settingsTab;
-  const tabs=`<div class="setTabs" role="tablist" aria-label="設定の種類">
-    ${[['basic','基本'],['tachie','立ち絵']].map(t=>
-      `<button type="button" role="tab" aria-selected="${tab===t[0]}" class="${tab===t[0]?'on':''}" data-settab="${t[0]}">${t[1]}</button>`).join('')}
-  </div>${msg?`<p class="note" role="status">${esc(msg)}</p>`:''}`;
-  if(tab==='tachie'){
-    const imgs=window.TACHIE_IMAGES;
-    const style=settings.tachieStyle||'ghost',outfit=settings.tachieOutfit||'pajama';
-    openSheet('設定',tabs+`
-      <p class="sheetSubTitle">立ち絵の種類（画風・歴代）</p>
-      ${imgs?`<div class="tachieGrid">${TACHIE_STYLES.map(s=>
-        tachieCard(style===s[0],s[1],s[2],imgs[s[0]]?.[outfit]?.[0],`data-style="${s[0]}"`)).join('')}</div>`
-      :'<p class="centerBox">立ち絵を読み込み中…</p>'}
-      ${['oz','shinkai'].includes(style)?`
-        <p class="sheetSubTitle">服装</p>
-        <div class="tachieGrid">${TACHIE_OUTFITS.map(o=>
-          tachieCard(outfit===o[0],o[1],o[2],imgs?.[style]?.[o[0]]?.[0],`data-outfit="${o[0]}"`)).join('')}</div>`
-      :'<p class="note">この立ち絵は服装固定です。服装を変えられるのはサマーウォーズ風と新海誠風です。</p>'}
-      <p class="note">選ぶとその場で保存されて、ホーム画面の正面・横向きに反映されます。</p>`);
-    if(!imgs)loadTachieImages().then(ok=>{
-      if(ok&&settingsTab==='tachie'&&!$('#sheet').hidden)renderSettingsSheet();
-    });
-    document.querySelectorAll('[data-style]').forEach(b=>b.onclick=async()=>{
-      if(settings.tachieStyle===b.dataset.style)return;
-      settings.tachieStyle=b.dataset.style;saveSettings();await applyTachie();
-      const s=TACHIE_STYLES.find(x=>x[0]===b.dataset.style);
-      const o=TACHIE_OUTFITS.find(x=>x[0]===settings.tachieOutfit);
-      bubble(['oz','shinkai'].includes(b.dataset.style)?`立ち絵を${s[1]}・${o[1]}にしたよ♪`:`立ち絵を${s[1]}にしたよ♪`);
-      renderSettingsSheet();
-    });
-    document.querySelectorAll('[data-outfit]').forEach(b=>b.onclick=async()=>{
-      if(settings.tachieOutfit===b.dataset.outfit)return;
-      settings.tachieOutfit=b.dataset.outfit;saveSettings();await applyTachie();
-      const s=TACHIE_STYLES.find(x=>x[0]===settings.tachieStyle);
-      const o=TACHIE_OUTFITS.find(x=>x[0]===b.dataset.outfit);
-      bubble(`立ち絵を${s[1]}・${o[1]}にしたよ♪`);
-      renderSettingsSheet();
-    });
-  }else{
     const stocks=[...stockData.holdings.map(h=>({...h,group:'保有'})),...stockData.candidates.map(h=>({...h,group:'候補'}))];
-    openSheet('設定',tabs+`
+    openSheet('設定',(msg?`<p class="note" role="status">${esc(msg)}</p>`:'')+`
     <form id="nameForm">
       <label>プレイヤー名<input id="sPlayer" value="${esc(settings.playerName)}"></label>
       <label>キャラクター名<input id="sChar" value="${esc(settings.charName)}"></label>
       <p class="errText" id="nameError" role="alert"></p>
       <button class="act wide" type="submit">名前を保存する</button>
     </form>
-    <div class="voiceRow">
-      <button type="button" class="pillBtn" id="avatarToggle">3Dアバター オフ</button>
-    </div>
-    <p class="note">Sendagaya Shino（約15MB） — VRoid Project（pixiv）の公式サンプルモデル（CC0）</p>
+    <p class="note">ホーム v${homeVersion} ・ Sendagaya Shino（約15MB） — VRoid Project（pixiv）の公式サンプルモデル（CC0）</p>
     <div class="voiceRow">
       <button type="button" class="pillBtn" id="roomToggle" aria-describedby="roomPrivacy">視線・視差 オフ</button>
     </div>
-    <p class="note" id="roomPrivacy">前面カメラとモーションセンサーで背景と立ち絵が動きます。映像は端末内で処理され、外部には送信されません。MediaPipe は利用統計を Google に送信します。</p>
+    <p class="note" id="roomPrivacy">前面カメラとモーションセンサーで教室とアバターが動きます。映像は端末内で処理され、外部には送信されません。MediaPipe は利用統計を Google に送信します。</p>
     <p class="sheetSubTitle">天気の都市（現在：${esc(settings.city)}）</p>
     <form id="cityForm" class="inlineForm">
       <input id="cityQuery" placeholder="例：Osaka / Sapporo" aria-label="都市名（ローマ字）">
@@ -1896,17 +1782,6 @@ function renderSettingsSheet(msg){
     $('#clearAppData').onclick=clearAppData;
     $('#sProvider').value=settings.provider;
     refreshRoomToggle();
-    refreshAvatarToggle();
-    $('#avatarToggle').onclick=()=>{
-      settings.avatar3D=avatarFailed||!settings.avatar3D;
-      avatarFailed=false;
-      if(settings.avatar3D&&settings.tts){
-        if(settings.voiceEngine==='chibi')ensureVoiceCtx();
-        else try{speechSynthesis.resume()}catch{}
-      }
-      saveSettings();
-      syncAvatar();
-    };
     $('#roomToggle').onclick=toggleRoomView;
     $('#nameForm').onsubmit=e=>{
       e.preventDefault();
@@ -2027,10 +1902,6 @@ function renderSettingsSheet(msg){
       const rs=await Promise.all(tests);
       $('#sMsg').innerHTML=rs.map(esc).join('<br>');
     };
-  }
-  document.querySelectorAll('[data-settab]').forEach(b=>b.onclick=()=>{
-    settingsTab=b.dataset.settab;renderSettingsSheet();
-  });
 }
 
 const sheets={
@@ -2054,7 +1925,6 @@ document.addEventListener('click',e=>{
   if(act==='home'){closeSheet();talk();return}
   if(act==='bgm'){$('#bgmPanel').hidden=!$('#bgmPanel').hidden;return}
   if(act==='notice'){
-    setPose(true);setTimeout(()=>setPose(false),4000);
     notice(weatherData?`お知らせ：${settings.city}は${weatherData.label}、${weatherData.temp}℃だよ。`:'お知らせ：今日も遊びに来てくれてありがとう！');
     return;
   }
@@ -2066,7 +1936,24 @@ if(log.length){
 }
 updateVoiceUI();
 if('serviceWorker' in navigator){
-  window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+  const sw=navigator.serviceWorker;
+  const checkController=()=>sw.controller?.postMessage('home-version');
+  sw.addEventListener('message',event=>{
+    if(event.source===sw.controller && event.data?.homeVersion>homeVersion){
+      $('#updateStatus').hidden=false;
+      $('#updateStatus button').onclick=()=>location.reload();
+    }
+  });
+  sw.addEventListener('controllerchange',checkController);
+  checkController();
+  sw.register('sw.js',{updateViaCache:'none'}).then(registration=>{
+    document.addEventListener('visibilitychange',()=>{
+      if(!document.hidden){
+        checkController();
+        registration.update().catch(error=>console.warn('更新確認',error));
+      }
+    });
+  }).catch(error=>console.warn('Service Worker',error));
 }
 
-applyTachie();
+syncAvatar();

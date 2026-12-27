@@ -12,33 +12,19 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css">
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
-    "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.4.2/lib/three-vrm.module.js"
-  }
-}
-</script>
+<link rel="stylesheet" href="style.css?v=28">
 </head>
 <body>
 <div id="app">
+  <div id="avatarLayer"></div>
   <window-box id="roomView" disabled mode="auto" room="none" aria-hidden="true">
-    <div data-depth="18">
-      <img id="bg" src="assets/bg-room.jpg" alt="" aria-hidden="true" draggable="false">
-      <div id="bgShade" aria-hidden="true"></div>
-    </div>
-    <div data-depth="3">
-      <div id="tachieWrap" aria-hidden="true">
-        <img id="tachieFront" class="tachie on" src="assets/tachie-ghost-front.png" alt="" draggable="false">
-        <img id="tachieSide" class="tachie" src="assets/tachie-ghost-side.png" alt="" draggable="false">
-      </div>
-    </div>
   </window-box>
   <div id="tint" aria-hidden="true"></div>
 
+  <div id="homeStatus">
+    <div id="updateStatus" hidden>新版があります <button type="button">再読み込み</button></div>
+    <div id="avatarStatus"><span role="status">3Dアバターを読み込み中…</span> <button type="button" hidden>再試行</button></div>
+  </div>
   <header>
     <div id="playerRow">
       <div id="starTile" aria-hidden="true">★</div>
@@ -130,8 +116,8 @@
     </div>
   </div>
 </div>
-<script src="icons.js"></script>
-<script src="bg.js"></script>
-<script src="app.js"></script>
+<script src="icons.js?v=28"></script>
+
+<script src="app.js?v=28"></script>
 </body>
 </html>
