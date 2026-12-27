@@ -4,7 +4,7 @@ import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
 import {CompanionGazeController} from './vendor/window-box-standalone.mjs';
 
 export async function startAvatar(room,portrait,signal,failed){
-  const response=await fetch('https://raw.githubusercontent.com/vrm-c/vrm-specification/master/samples/Seed-san/vrm/Seed-san.vrm',{signal});
+  const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Vita.vrm',{signal});
   if(!response.ok)throw new Error('VRM HTTP '+response.status);
   const bytes=await response.arrayBuffer();
   signal.throwIfAborted();
@@ -27,6 +27,7 @@ export async function startAvatar(room,portrait,signal,failed){
   }
   signal.addEventListener('abort',dispose,{once:true});
   const vrm=gltf.userData.vrm;
+  VRMUtils.rotateVRM0(vrm);
   const bone=name=>vrm.humanoid.getNormalizedBoneNode(name);
   const neck=bone('neck')||bone('head');
   bone('leftUpperArm').rotation.z=-1.24;
@@ -79,7 +80,7 @@ export async function startAvatar(room,portrait,signal,failed){
       const target=(!room.hasAttribute('disabled')&&eye)||pointer||front;
       const pose=gaze.update(origin,target,dt);
       neck.rotation.set(-pose.headPitchRad,pose.headYawRad,0,'YXZ');
-      // Seed-san の視線表情は90度で最大。首の回転分を除いて適用。
+      // 首の回転分を除いた視線を角度に変換。
       vrm.lookAt.yaw=pose.pupilX*90;
       vrm.lookAt.pitch=-pose.pupilY*90;
       if(now>blink+100)blink=now+2800+Math.random()*2600;
