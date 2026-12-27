@@ -31,10 +31,17 @@ export async function startAvatar(room,portrait,signal,failed){
   const bone=name=>vrm.humanoid.getNormalizedBoneNode(name);
   const neck=bone('neck')||bone('head');
   // rotateVRM0 はルートを回す。ローカルでは左腕が -X、右腕が +X に伸びる。
-  // 上腕は少し外に開き、前腕はほぼ鉛直にする。視線と呼吸は腕に触れない。
-  for(const [side,sign] of [['left',1],['right',-1]]){
-    bone(side+'UpperArm').rotation.z=sign*THREE.MathUtils.degToRad(76);
-    bone(side+'LowerArm').rotation.z=sign*THREE.MathUtils.degToRad(9);
+  const spine=bone('spine');
+  const arms=['left','right'].map((side,i)=>{
+    const shoulder=bone(side+'Shoulder');
+    return {sign:i===0?1:-1,shoulder,baseZ:shoulder?.rotation.z,
+      upper:bone(side+'UpperArm'),lower:bone(side+'LowerArm')};
+  });
+  const smile=['happy','joy'].find(name=>vrm.expressionManager.getExpression(name));
+  let time=0,nextGesture=5+Math.random()*9,tilt=0,nod=0,reaction=0;
+  // 時間内だけ滑らかに立ち上げ、終了時に必ずゼロに戻す。
+  function pulse(remaining,duration){
+    return remaining>0?Math.sin(Math.PI*remaining/duration)**2:0;
   }
   const scene=new THREE.Scene();
   const light=new THREE.DirectionalLight(0xfff5ec,2);
@@ -46,8 +53,16 @@ export async function startAvatar(room,portrait,signal,failed){
   renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   const canvas=renderer.domElement;
-  canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+  canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:auto';
   canvas.addEventListener('webglcontextlost',failed,{signal});
+  canvas.className='avatar3d';
+  canvas.addEventListener('click',()=>{
+    if(reaction<=0){
+      reaction=1.35;
+      nextGesture=time+5+Math.random()*9;
+    }
+    document.getElementById('charTap').click();
+  },{signal});
   portrait.after(canvas);
   function resize(){
     const w=room.clientWidth||1,h=room.clientHeight||1;
@@ -83,13 +98,37 @@ export async function startAvatar(room,portrait,signal,failed){
       last=now;
       const target=(!room.hasAttribute('disabled')&&eye)||pointer||front;
       const pose=gaze.update(origin,target,dt);
-      neck.rotation.set(-pose.headPitchRad,pose.headYawRad,0,'YXZ');
+      time+=dt;
+      reaction=Math.max(0,reaction-dt);
+      nod=Math.max(0,nod-dt);
+      tilt=Math.sign(tilt)*Math.max(0,Math.abs(tilt)-dt);
+      if(time>=nextGesture){
+        if(Math.random()<.5)nod=1.1;
+        else tilt=Math.random()<.5?-1.9:1.9;
+        nextGesture=time+6+Math.random()*9;
+      }
+      const breath=Math.sin(time*1.65);
+      const sway=Math.sin(time*.94);
+      spine.rotation.z=.022*sway;
+      vrm.scene.position.y=.006*breath;
+      for(const {sign,shoulder,baseZ,upper,lower} of arms){
+        if(shoulder)shoulder.rotation.z=baseZ-sign*.026*breath;
+        // XYZ 順で下ろした腕を体の左右軸まわりに振る。
+        upper.rotation.set(.035*Math.sin(time*1.42+sign*.6),0,
+          sign*THREE.MathUtils.degToRad(76)+.012*sway);
+        lower.rotation.z=sign*THREE.MathUtils.degToRad(9);
+      }
+      const dip=Math.max(pulse(nod,1.1),pulse(reaction-.35,1));
+      const lean=Math.sign(tilt)*pulse(Math.abs(tilt),1.9);
+      neck.rotation.set(-pose.headPitchRad-.105*dip,
+        pose.headYawRad+.024*Math.sin(time*.73),
+        .019*Math.sin(time*1.17)+.095*lean,'YXZ');
+      if(smile)vrm.expressionManager.setValue(smile,.72*pulse(reaction,1.35));
       // 首の回転分を除いた視線を角度に変換。
       vrm.lookAt.yaw=pose.pupilX*90;
       vrm.lookAt.pitch=-pose.pupilY*90;
       if(now>blink+100)blink=now+2800+Math.random()*2600;
       vrm.expressionManager.setValue('blink',Math.max(0,1-Math.abs(now-blink)/100));
-      vrm.scene.position.y=.006*Math.sin(now*.00165);
       vrm.update(dt);
       renderer.render(scene,camera);
       portrait.hidden=true;
