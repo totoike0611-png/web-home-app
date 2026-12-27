@@ -1,6 +1,6 @@
-import * as THREE from './vendor/avatar-lib.mjs?v=29';
+import * as THREE from './vendor/avatar-lib.mjs?v=30';
 const {GLTFLoader,VRMLoaderPlugin,VRMUtils}=THREE;
-import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=29';
+import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=30';
 
 // 各時刻の姿勢を絶対角で求め、フレームをまたいで回転を加算しない。
 function smooth(t){
@@ -116,71 +116,6 @@ function touchZone(dx,down,lateral,below,width){
   return null;
 }
 
-// 窓側の通路を原点にし、机と椅子はすべてアバターの後方に置く。
-function createInterior(){
-  const interior=new THREE.Group();
-  const blocks=[];
-  function box(color,x,y,z,w,h,d){
-    blocks.push({color,x,y,z,w,h,d});
-  }
-  const wood=0x98603e,oak=0xe0aa69,steel=0x59656a,trim=0xf5dfbb;
-  box(0xffebcb,1.5,1.6,-8.55,6.6,3.2,.1);
-  box(0xe4d8c5,1.5,3.25,-3.25,6.6,.1,10.5);
-  box(0xeadbc1,4.8,1.6,-3.25,.1,3.2,10.5);
-  for(let i=0;i<33;i++)
-    box([0xb77c51,0xca905e,0xc38959][i%3],-1.7+i*.2,-.05,-3.25,.198,.1,10.5);
-  box(wood,1.5,.09,-8.45,6.6,.18,.1);
-  // 黒板、木枠、チョーク受けと黒板消し
-  box(wood,1.35,1.62,-8.4,4.7,1.56,.12);
-  box(0x21564e,1.35,1.62,-8.32,4.58,1.44,.05);
-  box(oak,1.35,.86,-8.24,4.75,.05,.22);
-  box(0x344460,1.65,.93,-8.22,.2,.09,.09);
-  for(let i=0;i<3;i++)box(trim,1.1+i*.13,.9,-8.2,.09,.025,.03);
-  // 窓の外の夕空と遠景。窓枠から離して視差をつける。
-  box(0xe9ccab,-1.8,.42,-3.25,.12,.84,10.5);
-  box(trim,-1.8,3,-3.25,.12,.4,10.5);
-  for(const y of [.85,2.19,2.8])box(trim,-1.76,y,-3.25,.14,.06,10.5);
-  box(oak,-1.7,.8,-3.25,.28,.065,10.5);
-  for(let i=0;i<=14;i++)
-    box(trim,-1.76,1.82,-8.5+i*.75,.12,2,i%2?.035:.09);
-  const sky=new THREE.Mesh(new THREE.BoxGeometry(.1,10,22),
-    new THREE.MeshBasicMaterial({color:0xffdbab}));
-  sky.position.set(-5,2,-6);
-  interior.add(sky);
-  for(let i=0;i<12;i++)box(0xad8990,-4,.3,-12+i,1,1.6+.33*(i%3),.96);
-  for(const z of [-1,-4,-7]){
-    for(const x of [-.6,1.5,3.6])box(0xfff8df,x,3.14,z,.23,.08,1.6);
-    const sun=new THREE.PointLight(0xffab59,5,5);
-    sun.position.set(-1.58,1.9,z);
-    interior.add(sun);
-  }
-  for(let row=0;row<5;row++){
-    const z=-1.8-row*1.27;
-    for(const x of [-.83,.83,2.23,3.63]){
-      box(oak,x,.74,z,.74,.05,.48);
-      box(wood,x,.65,z,.65,.13,.39);
-      box(oak,x,.43,z+.49,.39,.04,.36);
-      box(wood,x,.8,z+.67,.42,.17,.04);
-      for(const side of [-1,1]){
-        for(const end of [-1,1]){
-          box(steel,x+side*.3,.34,z+end*.17,.033,.68,.033);
-          box(steel,x+side*.16,.21,z+.49+end*.14,.028,.42,.028);
-        }
-        box(steel,x+side*.16,.59,z+.64,.028,.38,.028);
-      }
-    }
-  }
-  // 机の脚などもまとめて描画し、スマートフォンでの描画呼び出しを抑える。
-  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial(),blocks.length);
-  const matrix=new THREE.Matrix4();
-  blocks.forEach(({color,x,y,z,w,h,d},i)=>{
-    mesh.setMatrixAt(i,matrix.makeScale(w,h,d).setPosition(x,y,z));
-    mesh.setColorAt(i,new THREE.Color(color));
-  });
-  interior.add(mesh);
-  return interior;
-}
-
 // 同じ画像を使う複数のマテリアルには縮小結果を共有する。
 function limitTextures(scene){
   const scaled=new Map();
@@ -210,18 +145,19 @@ function limitTextures(scene){
   for(const image of scaled.keys())image.close?.();
 }
 
-export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,loading=()=>{},ready=()=>{}){
+export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,loading=()=>{},ready=()=>{},diag={}){
   loading('モデル取得');
   const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Sendagaya_Shino.vrm',{signal});
   if(!response.ok)throw new Error('VRM HTTP '+response.status);
   const bytes=await response.arrayBuffer();
   if(signal.aborted)return;
+  diag.bytes=bytes.byteLength;
   loading('モデル解析');
   const loader=new GLTFLoader();
   loader.register(parser=>new VRMLoaderPlugin(parser));
   const gltf=await loader.parseAsync(bytes,'');
-  let renderer,request,interior,restoreTimer;
-  let recovering=false,attempts=0;
+  let renderer,request,restoreTimer;
+  let recovering=false,attempts=0,pending=true;
 
   function dispose(){
     clearTimeout(restoreTimer);
@@ -229,7 +165,7 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
 
     renderer?.domElement.remove();
     VRMUtils.deepDispose(gltf.scene);
-    if(interior)VRMUtils.deepDispose(interior);
+
     renderer?.dispose();
     renderer?.forceContextLoss();
   }
@@ -263,27 +199,30 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   const light=new THREE.DirectionalLight(0xfff5ec,2);
   light.position.set(1,2,3);
   scene.add(vrm.scene,new THREE.HemisphereLight(0xffffff,0xddeaff,1.7),light);
-  interior=createInterior();
-  scene.add(interior);
-  scene.background=new THREE.Color(0xffdbab);
   const camera=new THREE.PerspectiveCamera(50,1,.04,26);
   const distance=1.55;
   let halfHeight,halfWidth;
   const headY=bone('head').getWorldPosition(new THREE.Vector3()).y;
   camera.position.set(0,headY-.29,distance);
   loading('WebGL初期化');
-  renderer=new THREE.WebGLRenderer({alpha:false,antialias:false});
+  renderer=new THREE.WebGLRenderer({alpha:true,antialias:false});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
   const canvas=renderer.domElement;
+  const gl=renderer.getContext();
+  diag.gl=gl;
+  diag.canvas=canvas;
+  renderer.setClearColor(0,0);
   renderer.debug.onShaderError=(gl,program)=>{throw new Error(gl.getProgramInfoLog(program)||'シェーダーのリンク失敗')};
   function waitForRestore(){
     if(recovering||signal.aborted)return;
+    diag.lost++;
     recovering=true;
+    pending=true;
     cancelAnimationFrame(request);
     request=null;
     canvas.style.visibility='hidden';
     loading('WebGL切断・復旧待ち');
-    restoreTimer=setTimeout(()=>failed(new Error('15秒以内に復旧しませんでした')),15000);
+    restoreTimer=setTimeout(()=>failed(new Error('15秒以内に描画を再開できませんでした')),15000);
   }
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
@@ -292,7 +231,7 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   // Three.js の復旧リスナーが GPU 状態を再構築した後に再描画する。
   canvas.addEventListener('webglcontextrestored',()=>{
     if(!recovering)return;
-    clearTimeout(restoreTimer);
+    diag.restored++;
     recovering=false;
     loading('WebGL復旧');
     if(++attempts>2)return failed(new Error('WebGL切断が繰り返されました'));
@@ -430,10 +369,29 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
       vrm.update(dt);
       renderer.render(scene,camera);
       if(renderer.getContext().isContextLost())return waitForRestore();
+      diag.frames++;
+      // 合成後はバッファが消去されるため、描画直後に中央の縦一列だけ読む。
+      if(!request || diag.frames===10 || diag.frames===60){
+        const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+        if(!w||!h)throw new Error('描画バッファが 0px です');
+        const pixels=new Uint8Array(h*4);
+        gl.readPixels(Math.floor(w/2),0,1,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+        const code=gl.getError();
+        if(gl.isContextLost())return waitForRestore();
+        if(code)throw new Error('WebGL 0x'+code.toString(16));
+        let count=0;
+        for(let i=3;i<pixels.length;i+=4)if(pixels[i])count++;
+        diag.sample=count+'/'+h+' px';
+        if(!count)throw new Error('中央列が全て透明');
+      }
       if(!request){
         const rect=canvas.getBoundingClientRect();
         if(!rect.width||!rect.height||!canvas.width||!canvas.height||!renderer.info.render.calls)
           throw new Error('初回描画に失敗しました');
+        canvas.style.visibility='';
+      }else if(pending){
+        pending=false;
+        clearTimeout(restoreTimer);
         canvas.style.visibility='';
         ready();
       }
@@ -443,6 +401,6 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
       else failed(error);
     }
   }
-  loading('描画');
+  loading('初回描画');
   draw(last);
 }

@@ -61,7 +61,9 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=29;
+const homeVersion=30;
+const debugPanel=$('#avatarDebug');
+debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');
 const retryAvatar=$('#avatarStatus button');
 let avatarSession=null;
@@ -70,17 +72,50 @@ function avatarMessage(message,retry=false){
   $('#avatarStatus span').textContent=message;
   retryAvatar.hidden=!retry;
 }
+function canvasState(canvas,rect){
+  if(!canvas.isConnected)return '未接続';
+  if(!rect.width||!rect.height)return '寸法0';
+  for(let el=canvas;el;el=el.parentElement){
+    const style=getComputedStyle(el);
+    if(style.display==='none'||style.visibility!=='visible'||Number(style.opacity)===0)
+      return '非表示 '+(el.id||el.tagName);
+  }
+  const x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+  const top=document.elementFromPoint(x,y);
+  if(!top)return '中央が画面外';
+  return top===canvas?'表示':'中央手前 '+(top.id||top.tagName);
+}
+function showDiagnostics(d,phase,error='なし'){
+  const {canvas,gl}=d;
+  const rect=canvas?.getBoundingClientRect();
+  const state=canvas?canvasState(canvas,rect):'未作成';
+  const css=rect?Math.round(rect.width)+'×'+Math.round(rect.height):'—';
+  const buffer=gl?gl.drawingBufferWidth+'×'+gl.drawingBufferHeight:'—';
+  const bg=getComputedStyle($('#app')).backgroundImage==='none'?'単色':'教室';
+  $('#avatarDebug').textContent=[
+    'v'+homeVersion+' '+phase+' '+d.frames+'f '+d.bytes+' B',
+    'CSS '+css+' GL '+buffer+' DPR '+devicePixelRatio,
+    'canvas '+state+' 背景 '+bg,
+    '中央列 '+d.sample+' 喪失 '+d.lost+' 復旧 '+d.restored,
+    'エラー '+error
+  ].join('\n');
+}
 async function syncAvatar(){
   avatarSession?.abort();
   const session=avatarSession=new AbortController();
+  const diag={frames:0,bytes:0,lost:0,restored:0,sample:'未検査'};
   let phase='ライブラリ取得';
+  const refresh=setInterval(()=>showDiagnostics(diag,phase),500);
   function loading(step){
     phase=step;
+    showDiagnostics(diag,phase);
     avatarMessage('3Dアバターを読み込み中（'+phase+'）');
   }
   loading(phase);
   function failed(error){
     if(session.signal.aborted)return;
+    // 破棄前のサイズと表示状態を残す。
+    showDiagnostics(diag,phase,error?.message||String(error));
     session.abort();
     avatarSession=null;
     console.warn('3Dアバター',phase,error);
@@ -90,24 +125,27 @@ async function syncAvatar(){
     const reload=phase==='ライブラリ取得';
     retryAvatar.onclick=()=>reload?location.reload():syncAvatar();
   }
-  const timeout=setTimeout(()=>failed(new DOMException('45s','TimeoutError')),45000);
-  session.signal.addEventListener('abort',()=>clearTimeout(timeout),{once:true});
+  const timeout=setTimeout(()=>failed(new DOMException('45秒経過','TimeoutError')),45000);
+  session.signal.addEventListener('abort',()=>{clearTimeout(timeout);clearInterval(refresh)},{once:true});
   try{
-    const {startAvatar}=await import('./avatar.mjs?v=29');
+    const {startAvatar}=await import('./avatar.mjs?v=30');
     if(session.signal.aborted)return;
     let greeted=false;
     function ready(){
+      clearTimeout(timeout);
+      phase='描画中';
+      showDiagnostics(diag,phase);
       avatarMessage('');
       if(!greeted)showReaction("wave",true);
       greeted=true;
     }
-    await startAvatar(roomView,$('#avatarLayer'),session.signal,failed,showReaction,()=>voicePlaying,loading,ready);
+    await startAvatar(roomView,$('#avatarLayer'),session.signal,failed,showReaction,()=>voicePlaying,loading,ready,diag);
     session.signal.addEventListener('abort',()=>{
       restoreBubble();
       if(speaking&&voiceOwner===session)stopSpeaking();
     },{once:true});
 
-  }catch(error){failed(error)}finally{clearTimeout(timeout)}
+  }catch(error){failed(error)}
 }
 let roomReady=false;
 function refreshRoomToggle(){
@@ -133,7 +171,7 @@ function toggleRoomView(){
   roomView.requestPermissions().catch(()=>{});
 }
 window.addEventListener('pagehide',stopRoomView);
-import('./vendor/window-box-standalone.mjs?v=29').then(({WindowBoxElement,createBrowserSources})=>{
+import('./vendor/window-box-standalone.mjs?v=30').then(({WindowBoxElement,createBrowserSources})=>{
   const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
   WindowBoxElement.registerDefaultSources(({engine,device,onSourceError})=>{
     const suite=createBrowserSources({
@@ -300,7 +338,7 @@ function loadChibiModule(){
     // 通常スクリプトとして読み込む（動的importに依存しない）
     chibiModulePromise=new Promise((res,rej)=>{
       const sc=document.createElement('script');
-      sc.src='chibi.js?v=29';
+      sc.src='chibi.js?v=30';
       sc.onload=()=>{
         if(window.ChibiTTS){chibiModule=window.ChibiTTS;res(chibiModule)}
         else rej(new Error('chibi.jsを読み込めませんでした'));
@@ -1695,11 +1733,12 @@ function renderSettingsSheet(msg){
       <p class="errText" id="nameError" role="alert"></p>
       <button class="act wide" type="submit">名前を保存する</button>
     </form>
+    <button type="button" class="pillBtn" id="debugToggle">診断表示を切り替える</button>
     <p class="note">ホーム v${homeVersion} ・ Sendagaya Shino（約15MB） — VRoid Project（pixiv）の公式サンプルモデル（CC0）</p>
     <div class="voiceRow">
       <button type="button" class="pillBtn" id="roomToggle" aria-describedby="roomPrivacy">視線・視差 オフ</button>
     </div>
-    <p class="note" id="roomPrivacy">前面カメラとモーションセンサーで教室とアバターが動きます。映像は端末内で処理され、外部には送信されません。MediaPipe は利用統計を Google に送信します。</p>
+    <p class="note" id="roomPrivacy">前面カメラとモーションセンサーでアバターの視線と見え方が変わります。映像は端末内で処理され、外部には送信されません。MediaPipe は利用統計を Google に送信します。</p>
     <p class="sheetSubTitle">天気の都市（現在：${esc(settings.city)}）</p>
     <form id="cityForm" class="inlineForm">
       <input id="cityQuery" placeholder="例：Osaka / Sapporo" aria-label="都市名（ローマ字）">
@@ -1784,6 +1823,10 @@ function renderSettingsSheet(msg){
     $('#clearAppData').onclick=clearAppData;
     $('#sProvider').value=settings.provider;
     refreshRoomToggle();
+    $('#debugToggle').onclick=()=>{
+      debugPanel.hidden=!debugPanel.hidden;
+      store.set('hideAvatarDebug',debugPanel.hidden);
+    };
     $('#roomToggle').onclick=toggleRoomView;
     $('#nameForm').onsubmit=e=>{
       e.preventDefault();

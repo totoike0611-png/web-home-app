@@ -14,25 +14,26 @@ img{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 /* iPhoneのホーム画面追加時(standalone)は100dvhが画面より短くなり下に余白が出るため、
    JSが実画面高さを--app-hに入れ、伸ばした分の半分を--app-topで上へずらして
    上下中央に置く（下に寄りすぎ防止）。JS無効時は100dvhにフォールバック */
-#app{position:fixed;top:var(--app-top,0px);left:0;right:0;margin:0 auto;height:100dvh;height:var(--app-h,100dvh);width:100%;max-width:520px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 0 60px rgba(0,0,0,.5)}
+#app{position:fixed;top:var(--app-top,0px);left:0;right:0;margin:0 auto;height:100vh;height:var(--app-h,100vh);width:100%;max-width:520px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 0 60px rgba(0,0,0,.5)}
 /* WebGL が描画できない間も残る教室 */
+#app{background-color:#ffebcb}
 #app{background:
- linear-gradient(#f8e6bd 0 2%,transparent 2% 98%,#ad744c 98%) 0 26%/24% 44% no-repeat,
- repeating-linear-gradient(90deg,#fff0cf 0 5px,transparent 5px 11vw) 0 26%/24% 44% no-repeat,
- linear-gradient(#89c8ea,#fff5ce 32%,#fff2ce 32% 34%,#ffda98 34%,#efab76) 0 26%/24% 44% no-repeat,
+ linear-gradient(#f8e6bd 0,#f8e6bd 2%,transparent 2%,transparent 98%,#ad744c 98%) 0 26%/24% 44% no-repeat,
+ repeating-linear-gradient(90deg,#fff0cf 0,#fff0cf 5px,transparent 5px,transparent 11vw) 0 26%/24% 44% no-repeat,
+ linear-gradient(#89c8ea,#fff5ce 32%,#fff2ce 32%,#fff2ce 34%,#ffda98 34%,#efab76) 0 26%/24% 44% no-repeat,
  linear-gradient(150deg,#37746a,#164942) 96% 33%/65% 26% no-repeat,
  linear-gradient(#875538,#c58b5b) 98% 33%/68% 28% no-repeat,
- linear-gradient(#ffebcb 0 55%,#a76e48 55% 56%,transparent 56%),
- repeating-linear-gradient(100deg,#cb925e 0 36px,#b77c51 37px 39px)}
-#avatarLayer::before,#avatarLayer::after{content:"";position:absolute;inset:56% -6% auto;height:13%;
+ linear-gradient(#ffebcb 0,#ffebcb 55%,#a76e48 55%,#a76e48 56%,transparent 56%),
+ repeating-linear-gradient(100deg,#cb925e 0,#cb925e 36px,#b77c51 37px,#b77c51 39px)}
+#avatarLayer::before,#avatarLayer::after{content:"";position:absolute;top:56%;left:-6%;right:-6%;height:13%;
  background-repeat:repeat-x;
- background-image:linear-gradient(90deg,#c78a55 85%,transparent 85%),linear-gradient(90deg,transparent 6%,#585258 6% 10%,transparent 10% 75%,#585258 75% 79%,transparent 79%);
+ background-image:linear-gradient(90deg,#c78a55 85%,transparent 85%),linear-gradient(90deg,transparent 6%,#585258 6%,#585258 10%,transparent 10%,transparent 75%,#585258 75%,#585258 79%,transparent 79%);
  background-size:25% 26%,25% 100%}
 #avatarLayer::after{top:66%;transform:scale(1.45);transform-origin:top}
-#roomView{position:absolute;inset:0;--wb-min-height:0;pointer-events:none;visibility:hidden}
-#avatarLayer{position:absolute;inset:0;z-index:0;pointer-events:none}
+#roomView{position:absolute;top:0;right:0;bottom:0;left:0;--wb-min-height:0;pointer-events:none;visibility:hidden}
+#avatarLayer{position:absolute;top:0;right:0;bottom:0;left:0;z-index:0;pointer-events:none}
 .avatar3d{position:relative;z-index:1;display:block;width:100%;height:100%;touch-action:pan-y pinch-zoom;pointer-events:auto}
-#tint{position:absolute;z-index:1;inset:0;pointer-events:none}
+#tint{position:absolute;z-index:1;top:0;right:0;bottom:0;left:0;pointer-events:none}
 
 header{position:relative;z-index:10;flex-shrink:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 0}
 #playerRow{display:flex;align-items:center;gap:8px}
@@ -333,3 +334,7 @@ td,th{padding:7px 4px;border-bottom:1px solid #e1e7f0;text-align:left}
 #homeStatus{position:absolute;z-index:20;top:46%;left:50%;transform:translate(-50%,-50%);width:min(62%,300px);text-align:center;color:white;font-size:13px;pointer-events:none}
 #homeStatus>div{overflow-wrap:anywhere;background:rgba(13,43,77,.94);padding:8px;border-radius:14px;margin-bottom:4px}
 #homeStatus button{pointer-events:auto;background:white;color:#16324f;border-radius:12px;font-weight:bold;padding:10px 14px}
+
+#avatarDebug{position:fixed;left:3px;top:62px;top:calc(62px + env(safe-area-inset-top));z-index:99999;
+ pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;max-width:78vw;
+ background:rgba(0,15,30,.78);color:white;padding:4px;border-radius:4px;font:10px/1.35 monospace}

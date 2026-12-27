@@ -1,7 +1,7 @@
 const PREFIX='homeapp-v';
-const VERSION=29;
+const VERSION=30;
 const CACHE=PREFIX+VERSION;
-const ASSETS=['./','./index.html','./style.css?v=29','./app.js?v=29','./avatar.mjs?v=29','./vendor/window-box-standalone.mjs?v=29','./icons.js?v=29','./vendor/avatar-lib.mjs?v=29','./manifest.webmanifest',
+const ASSETS=['./','./index.html','./style.css?v=30','./app.js?v=30','./avatar.mjs?v=30','./vendor/window-box-standalone.mjs?v=30','./icons.js?v=30','./vendor/avatar-lib.mjs?v=30','./manifest.webmanifest',
 './icons/icon-192.png','./icons/icon-512.png','./icons/apple-touch-icon.png'];
 // chibi.js（chibi-tts）は設定で選んだときだけ読み込むので事前キャッシュしない。
 // 読み込んだ後は下の js 用ハンドラがキャッシュし、モデルは chibi-tts-models に残る。
