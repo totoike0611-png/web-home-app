@@ -86,7 +86,8 @@ async function syncAvatar(){
   try{
     const {startAvatar}=await import('./avatar.mjs');
     if(session.signal.aborted)return;
-    await startAvatar(roomView,$('#tachieWrap'),session.signal,failed);
+    await startAvatar(roomView,$('#tachieWrap'),session.signal,failed,showReaction);
+    session.signal.addEventListener('abort',restoreBubble,{once:true});
     if(session.signal.aborted)return;
     session.ready=true;
     refreshAvatarToggle();
@@ -153,7 +154,22 @@ import('./vendor/window-box-standalone.mjs').then(({WindowBoxElement,createBrows
 if(window.BG_ROOM)$('#bg').src=window.BG_ROOM;
 function iconImg(name){return `<img src="${ICONS[name]||''}" alt="" draggable="false">`}
 function saveSettings(){store.set('settings',settings)}
-function bubble(t){$('#bubbleText').textContent=t}
+let reactionTimer=null,previousLine;
+function bubble(t){
+  clearTimeout(reactionTimer);
+  reactionTimer=null;
+  $('#bubbleText').textContent=t;
+}
+function restoreBubble(){
+  if(reactionTimer!==null)bubble(previousLine);
+}
+function showReaction(zone){
+  const text=$('#bubbleText');
+  if(reactionTimer===null)previousLine=text.textContent;
+  clearTimeout(reactionTimer);
+  text.textContent={head:'えへへ♪',cheek:'んっ、つんつんしないで〜',body:'わっ！',guard:'わっ、びっくりした！',wave:'こんにちは！'}[zone];
+  reactionTimer=setTimeout(restoreBubble,2600);
+}
 function notice(t){$('#noticeText').textContent=t;$('#notice').hidden=false}
 $('#noticeOk').addEventListener('click',()=>{$('#notice').hidden=true});
 

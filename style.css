@@ -326,3 +326,10 @@ td,th{padding:7px 4px;border-bottom:1px solid #e1e7f0;text-align:left}
 .tachieCardBody{display:block;padding:8px 12px}
 .tachieCardBody b{display:block;font-size:14px}
 .tachieCardBody small{display:block;font-size:12px;font-weight:700;color:#5b7a99}
+
+/* 3D表示中は余白だけタップを通し、シートや操作部品は前面に保つ。 */
+#roomView.avatar-active ~ :is(header,#stage,#bottom){pointer-events:none}
+#roomView.avatar-active ~ header button,
+#roomView.avatar-active ~ #stage .sideBtn,
+#roomView.avatar-active ~ #bottom :is(button,#chatPanel,#voiceBar,#chatbar,#dock){pointer-events:auto}
+.avatar3d{touch-action:pan-y pinch-zoom}
