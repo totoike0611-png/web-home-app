@@ -242,6 +242,14 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   const light=new THREE.DirectionalLight(0xfff5ec,2);
   light.position.set(1,2,3);
   scene.add(vrm.scene,new THREE.HemisphereLight(0xffffff,0xddeaff,1.7),light);
+  function applyRoomLight(){
+    const color=shell.material.color.set(layer.dataset.color||'#ffffff');
+    // 部屋の光を弱めに反映し、夜間も表情を見やすく保つ。
+    light.color.set(0xfff5ec).lerp(color,.32);
+    light.intensity=2*(.72+.28*color.g);
+  }
+  applyRoomLight();
+  layer.addEventListener('roomlight',applyRoomLight,{signal});
   const camera=new THREE.PerspectiveCamera(50,1,.04,26);
   const distance=1.55;
   let halfHeight,halfWidth;

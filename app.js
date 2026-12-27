@@ -67,7 +67,7 @@ let settings=Object.assign({
   desktopModel:'qwen3.5-4b',macModel:'qwen3.5-2b',stepsGoal:8000,
   playerName:'あなた',charName:"μ's",bgmVolume:0.35,bgmMuted:false,
   voiceEngine:'device',chibiVoice:'mio',
-  voiceVolume:1,proactive:true,gmailClientId:''
+  roomEffects:true,voiceVolume:1,proactive:true,gmailClientId:''
 },store.get('settings',{}));
 // v30 では Three.js の canvas の data-engine が音声設定に混入することがあった。
 if(!['chibi','device'].includes(settings.voiceEngine))settings.voiceEngine='device';
@@ -87,7 +87,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=37;
+const homeVersion=38;
 const debugPanel=$('#avatarDebug');
 debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');
@@ -154,7 +154,7 @@ async function syncAvatar(){
   const timeout=setTimeout(()=>failed(new DOMException('45秒経過','TimeoutError')),45000);
   session.signal.addEventListener('abort',()=>{clearTimeout(timeout);clearInterval(refresh)},{once:true});
   try{
-    const {startAvatar}=await import('./avatar.mjs?v=33');
+    const {startAvatar}=await import('./avatar.mjs?v=38');
     if(session.signal.aborted)return;
     let greeted=false;
     greetingPending=false;
@@ -543,7 +543,7 @@ setInterval(tick,1000);tick();
 $('#bubbleName').textContent=settings.charName||"μ's";
 
 /* ---------- 天気 ---------- */
-const WMO={0:['快晴','sun'],1:['晴れ','sun'],2:['一部曇り','cloud-sun'],3:['曇り','cloud'],45:['霧','fog'],48:['霧','fog'],51:['小雨','rain'],53:['雨','rain'],55:['雨','rain'],61:['雨','rain'],63:['雨','rain'],65:['大雨','rain'],71:['雪','snow'],73:['雪','snow'],75:['大雪','snow'],80:['にわか雨','rain'],81:['にわか雨','rain'],82:['激しい雨','rain'],95:['雷雨','thunder'],96:['雷雨','thunder'],99:['雷雨','thunder']};
+const WMO={0:['快晴','sun'],1:['晴れ','sun'],2:['一部曇り','cloud-sun'],3:['曇り','cloud'],45:['霧','fog'],48:['霧','fog'],51:['小雨','rain'],53:['雨','rain'],55:['雨','rain'],61:['雨','rain'],63:['雨','rain'],65:['大雨','rain'],56:['着氷性の霧雨','rain'],57:['着氷性の霧雨','rain'],66:['着氷性の雨','rain'],67:['着氷性の雨','rain'],77:['霧雪','snow'],85:['にわか雪','snow'],86:['強いにわか雪','snow'],71:['雪','snow'],73:['雪','snow'],75:['大雪','snow'],80:['にわか雨','rain'],81:['にわか雨','rain'],82:['激しい雨','rain'],95:['雷雨','thunder'],96:['雷雨','thunder'],99:['雷雨','thunder']};
 function weatherSvg(kind){
   const cloud='<path d="M25 62a14 14 0 1 1 3-27 18 18 0 0 1 34 4 12 12 0 0 1-2 23z" fill="#e8f2fa" stroke="#5b7a99" stroke-width="3"/>';
   const sun='<circle cx="50" cy="50" r="17" fill="#ffd93b" stroke="#e8a020" stroke-width="3"/>'+[0,45,90,135,180,225,270,315].map(a=>{const r=a*Math.PI/180;return `<line x1="${50+24*Math.cos(r)}" y1="${50+24*Math.sin(r)}" x2="${50+33*Math.cos(r)}" y2="${50+33*Math.sin(r)}" stroke="#e8a020" stroke-width="5" stroke-linecap="round"/>`}).join('');
@@ -558,6 +558,56 @@ function weatherSvg(kind){
   }[kind]||cloud;
   return `<svg viewBox="0 0 100 100" aria-hidden="true">${inner}</svg>`;
 }
+// 端末の現地時刻。各境界の前後30分で光色を滑らかにつなぐ。
+const night=[65,88,139],morning=[255,213,174],day=[249,251,255],evening=[255,163,100];
+const roomStops=[
+  [0,night],[4.5,night],[5.5,morning],[7.5,morning],[8.5,day],
+  [15.5,day],[16.5,evening],[18.5,evening],[19.5,night],[24,night]
+];
+function roomColor(now,kind){
+  const hour=now.getHours()+now.getMinutes()/60+now.getSeconds()/3600;
+  const index=roomStops.findIndex(([end])=>end>hour);
+  const [start,a]=roomStops[index-1], [end,b]=roomStops[index];
+  const t=(hour-start)/(end-start),mix=t*t*(3-2*t);
+  const gain={sun:[1.05,1.04,1.03],'cloud-sun':[.97,.97,.98],
+    cloud:[.87,.88,.9],fog:[.87,.88,.9],rain:[.66,.72,.8],snow:[.84,.9,.98]}[kind];
+  return '#'+a.map((v,i)=>{
+    const value=(v+(b[i]-v)*mix)*(gain?.[i]??1);
+    return Math.min(255,Math.round(value)).toString(16).padStart(2,'0');
+  }).join('');
+}
+
+function updateRoom(){
+  const kind=weatherData?.icon==='thunder'?'rain':weatherData?.icon;
+  const color=settings.roomEffects?roomColor(new Date(),kind):'#ffffff';
+  $('#app').style.setProperty('--room-color',color);
+  const layer=$('#avatarLayer');
+  layer.dataset.color=color;
+  layer.dispatchEvent(new Event('roomlight'));
+
+  const particles=$('#precipitation');
+  const mode=settings.roomEffects && ['rain','snow'].includes(kind)?kind:'';
+  if(particles.dataset.kind===mode)return;
+  particles.dataset.kind=mode;
+  particles.replaceChildren();
+  if(!mode)return;
+  // 小さな要素の transform のみ。毎フレームの JS 処理や追加 canvas は不要。
+  const snow=mode==='snow';
+  for(let i=0;i<24;i++){
+    const dot=document.createElement('i');
+    dot.style.left=(i+Math.random())*100/24+'%';
+    dot.style.opacity=.45+Math.random()*.5;
+    const duration=snow?6+Math.random()*6:.7+Math.random()*.5;
+    dot.style.animationDuration=duration+'s';
+    dot.style.animationDelay=-Math.random()*duration+'s';
+    particles.append(dot);
+  }
+}
+updateRoom();
+setInterval(updateRoom,15000);
+window.addEventListener('pageshow',updateRoom);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateRoom()});
+
 async function loadWeather(){
   try{
     const u=`https://api.open-meteo.com/v1/forecast?latitude=${settings.lat}&longitude=${settings.lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTokyo&forecast_days=7`;
@@ -583,11 +633,12 @@ async function loadWeather(){
     $('#weatherIcon').innerHTML=weatherSvg(icon);
     return true;
   }catch{
+    weatherData=null;
     weatherText='天気を取得できませんでした';
     $('#weatherMain').textContent='取得できません';
     $('#weatherIcon').innerHTML=weatherSvg('cloud');
     return false;
-  }
+  }finally{updateRoom()}
 }
 $('#weatherIcon').innerHTML=weatherSvg('cloud');
 loadWeather();setInterval(loadWeather,30*60*1000);
@@ -1773,6 +1824,7 @@ function renderSettingsSheet(msg){
     <div class="voiceRow">
       <button type="button" class="pillBtn" id="roomToggle" aria-describedby="roomPrivacy">視線・視差 オフ</button>
     </div>
+    <label class="voiceRow"><input type="checkbox" id="roomEffects" ${settings.roomEffects?'checked':''}>時間帯と天気による部屋の演出</label>
     <p class="note" id="roomPrivacy">前面カメラとモーションセンサーでアバターの視線と見え方が変わります。映像は端末内で処理され、外部には送信されません。MediaPipe は利用統計を Google に送信します。</p>
     <p class="sheetSubTitle">天気の都市（現在：${esc(settings.city)}）</p>
     <form id="cityForm" class="inlineForm">
@@ -1861,6 +1913,11 @@ function renderSettingsSheet(msg){
     $('#debugToggle').onclick=()=>{
       debugPanel.hidden=!debugPanel.hidden;
       store.set('hideAvatarDebug',debugPanel.hidden);
+    };
+    $('#roomEffects').onchange=e=>{
+      settings.roomEffects=e.target.checked;
+      saveSettings();
+      updateRoom();
     };
     $('#roomToggle').onclick=toggleRoomView;
     $('#nameForm').onsubmit=e=>{

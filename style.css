@@ -312,3 +312,14 @@ td,th{padding:7px 4px;border-bottom:1px solid #e1e7f0;text-align:left}
 #avatarDebug{position:fixed;left:3px;top:116px;top:calc(116px + env(safe-area-inset-top));z-index:99999;
  pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;max-width:78vw;
  background:rgba(0,15,30,.78);color:white;padding:4px;border-radius:4px;font:10px/1.35 monospace}
+
+/* WebGL の復旧待ちも各面の陰影に同じ光色を掛ける */
+#app,#avatarLayer::before,#avatarLayer::after{
+  background-color:var(--room-color,white);background-blend-mode:multiply
+}
+#precipitation{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+#precipitation i{position:absolute;top:-24px;background:white;border-radius:50%;animation:rainFall linear infinite}
+#precipitation[data-kind="rain"] i{width:1px;height:19px;background:linear-gradient(transparent,#fff)}
+#precipitation[data-kind="snow"] i{width:5px;height:5px;box-shadow:0 0 4px white;animation-name:snowFall}
+@keyframes rainFall{from{transform:translateX(28px) rotate(4deg)}to{transform:translate(-42px,110vh) rotate(4deg)}}
+@keyframes snowFall{0%{transform:translateX(-12px)}33%{transform:translate(16px,36vh)}67%{transform:translate(-18px,74vh)}100%{transform:translate(10px,110vh)}}
