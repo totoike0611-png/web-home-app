@@ -1,31 +1,52 @@
 'use strict';
 const $=s=>document.querySelector(s);
-/* ---------- 画面の高さ合わせ（iPhoneで上/下に寄る対策） ----------
-   ホーム画面追加時(standalone)は100dvh/innerHeightがステータスバー分だけ
-   画面より短くなることがあるため、実画面の高さ(screen)まで伸ばす。
-   画面下端を固定し、従来の中央寄せはアバターだけに適用する。
-   キーボード表示中はvisualViewportの高さに合わせて入力欄を隠さない。 */
+// UI は可視領域に合わせ、従来の画面サイズ補正はアバターだけに残す。
+function isStandalone(){
+  return matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+}
 (function fitAppHeight(){
   const root=document.documentElement;
+  const probe=document.createElement('div');
+  probe.style.cssText='position:fixed;visibility:hidden;pointer-events:none;height:100dvh';
+  document.body.append(probe);
+  function measure(){
+    const vv=window.visualViewport;
+    const bottom=(vv?.offsetTop??0)+(vv?.height??innerHeight);
+    const app=$('#app').getBoundingClientRect();
+    const dock=$('#dock').getBoundingClientRect();
+    const px=n=>Number(n.toFixed(2));
+    $('#layoutDebug').textContent=[
+      (isStandalone()?'standalone':'browser')+' 画面 '+screen.width+'×'+screen.height+' CSS px',
+      'innerHeight '+innerHeight+' screen.height '+screen.height+' 100dvh '+px(probe.getBoundingClientRect().height),
+      'visualViewport.height '+(vv?px(vv.height):'—')+' offsetTop '+px(vv?.offsetTop??0),
+      '--app-h '+root.style.getPropertyValue('--app-h')+' --app-top '+root.style.getPropertyValue('--app-top'),
+      '表示下端 '+px(bottom)+' app '+px(app.bottom)+' dock '+px(dock.bottom),
+      '下端差 '+px(bottom-dock.bottom)+'px  dock内余白 '+getComputedStyle($('#dock')).paddingBottom
+    ].join('\n');
+  }
   function fit(){
     const vv=window.visualViewport;
-    const standalone=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
-    let h=vv?vv.height:window.innerHeight;
-    let top=vv?vv.offsetTop:0;
-    let avatarTop=0;
-    const keyboard=vv&&vv.height<window.innerHeight-120;
-    if(standalone&&!keyboard){
-      const portrait=window.innerHeight>=window.innerWidth;
-      const screenH=portrait?Math.max(screen.width,screen.height):Math.min(screen.width,screen.height);
-      const visibleH=Math.max(window.innerHeight,h);
-      h=Math.max(screenH,visibleH);
-      top=0;
-      avatarTop=-(h-visibleH)/2;
+    const h=vv?.height||innerHeight;
+    const top=vv?.offsetTop??0;
+    let avatarH=h,avatarTop=0;
+    if(isStandalone()&&h>=innerHeight-120){
+      const screenH=innerHeight>=innerWidth?Math.max(screen.width,screen.height):Math.min(screen.width,screen.height);
+      const visibleH=Math.max(innerHeight,h);
+      avatarH=Math.max(screenH,visibleH);
+      avatarTop=Math.round(-(avatarH-visibleH)/2)-top;
     }
-    root.style.setProperty('--avatar-top',Math.round(avatarTop)+'px');
-    root.style.setProperty('--app-h',Math.round(h)+'px');
-    root.style.setProperty('--app-top',Math.round(top)+'px');
+    root.style.setProperty('--avatar-h',Math.round(avatarH)+'px');
+    root.style.setProperty('--avatar-top',avatarTop+'px');
+    root.style.setProperty('--app-h',h+'px');
+    root.style.setProperty('--app-top',top+'px');
+    requestAnimationFrame(measure);
   }
+  if(window.ResizeObserver){
+    const observer=new ResizeObserver(measure);
+    observer.observe($('#dock'));
+    observer.observe(probe);
+  }
+  window.addEventListener('pageshow',fit);
   fit();
   window.addEventListener('resize',fit);
   window.addEventListener('orientationchange',()=>setTimeout(fit,60));
@@ -66,7 +87,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=34;
+const homeVersion=35;
 const debugPanel=$('#avatarDebug');
 debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');
@@ -97,7 +118,7 @@ function showDiagnostics(d,phase,error='なし'){
   const css=rect?Math.round(rect.width)+'×'+Math.round(rect.height):'—';
   const buffer=gl?gl.drawingBufferWidth+'×'+gl.drawingBufferHeight:'—';
   const bg=getComputedStyle($('#app')).backgroundImage==='none'?'単色':'白い部屋';
-  $('#avatarDebug').textContent=[
+  $('#renderDebug').textContent=[
     'v'+homeVersion+' '+phase+' '+d.frames+'f '+d.bytes+' B',
     'CSS '+css+' GL '+buffer+' DPR '+devicePixelRatio,
     'canvas '+state+' 背景 '+bg,

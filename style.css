@@ -19,7 +19,7 @@ img{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
  clip-path:polygon(0 0,100% 0,84% 20%,84% 63%,100% 100%,0 100%,16% 63%,16% 20%)}
 #avatarLayer::after{inset:20% 16% 37%;background:radial-gradient(ellipse at 48% 38%,white 28%,#f2f4f6 72%,#dce1e6);box-shadow:inset 0 -5px 15px #63708318}
 #roomView{position:absolute;top:0;right:0;bottom:0;left:0;--wb-min-height:0;pointer-events:none;visibility:hidden}
-#avatarLayer{position:absolute;top:0;right:0;bottom:0;left:0;z-index:0;pointer-events:none}
+#avatarLayer{position:absolute;top:0;right:0;height:var(--avatar-h,100%);left:0;z-index:0;pointer-events:none}
 .avatar3d{position:relative;top:var(--avatar-top,0px);z-index:1;display:block;width:100%;height:100%;touch-action:pan-y pinch-zoom;pointer-events:auto}
 
 header{position:relative;z-index:10;flex-shrink:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 0}
