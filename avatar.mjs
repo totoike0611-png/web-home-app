@@ -1,6 +1,6 @@
-import * as THREE from './vendor/avatar-lib.mjs?v=30';
+import * as THREE from './vendor/avatar-lib.mjs?v=31';
 const {GLTFLoader,VRMLoaderPlugin,VRMUtils}=THREE;
-import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=30';
+import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=31';
 
 // 各時刻の姿勢を絶対角で求め、フレームをまたいで回転を加算しない。
 function smooth(t){
@@ -145,6 +145,32 @@ function limitTextures(scene){
   for(const image of scaled.keys())image.close?.();
 }
 
+// 内側だけを描く箱。壁際の陰影と足元の影を頂点色に焼き込み、描画は1回。
+function whiteRoom(){
+  const geometry=new THREE.BoxGeometry(1,2.45,4,12,4,16);
+  geometry.translate(0,1.225,0);
+  const {position,normal}=geometry.attributes;
+  const colors=normal.clone();
+  for(let i=0;i<position.count;i++){
+    const x=position.getX(i)*2,y=position.getY(i),z=position.getZ(i);
+    const floor=normal.getY(i)<0;
+    const corner=Math.pow(Math.abs(x),6);
+    const back=Math.max(0,-z/2)**8;
+    let value;
+    if(floor){
+      const shadow=Math.exp(-5*x*x-10*z*z);
+      value=.94-.26*back-.16*corner-.37*shadow;
+    }else if(normal.getY(i)>0)value=.99-.12*corner-.13*back;
+    else if(normal.getX(i))value=.88+.05*x-.18*back-.14*Math.exp(-4*y);
+    else value=.99-.11*corner-.16*Math.exp(-4*y)-.07*(y/2.45)**8;
+    colors.setXYZ(i,value-.025,value-.01,value+.012);
+  }
+  geometry.setAttribute('color',colors);
+  const material=new THREE.MeshBasicMaterial({vertexColors:true});
+  material.side=1; // THREE.BackSide（軽量バンドルでは定数未公開）
+  return new THREE.Mesh(geometry,material);
+}
+
 export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,loading=()=>{},ready=()=>{},diag={}){
   loading('モデル取得');
   const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Sendagaya_Shino.vrm',{signal});
@@ -156,6 +182,7 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   const loader=new GLTFLoader();
   loader.register(parser=>new VRMLoaderPlugin(parser));
   const gltf=await loader.parseAsync(bytes,'');
+  let shell;
   let renderer,request,restoreTimer;
   let recovering=false,attempts=0,pending=true;
 
@@ -164,6 +191,8 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
     cancelAnimationFrame(request);
 
     renderer?.domElement.remove();
+    shell?.geometry.dispose();
+    shell?.material.dispose();
     VRMUtils.deepDispose(gltf.scene);
 
     renderer?.dispose();
@@ -196,6 +225,8 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
     if(++acknowledgements%3===0)onReaction('ack');
   });
   const scene=new THREE.Scene();
+  shell=whiteRoom();
+  scene.add(shell);
   const light=new THREE.DirectionalLight(0xfff5ec,2);
   light.position.set(1,2,3);
   scene.add(vrm.scene,new THREE.HemisphereLight(0xffffff,0xddeaff,1.7),light);
@@ -203,7 +234,8 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   const distance=1.55;
   let halfHeight,halfWidth;
   const headY=bone('head').getWorldPosition(new THREE.Vector3()).y;
-  camera.position.set(0,headY-.29,distance);
+  const centerY=headY*.41;
+  camera.position.set(0,centerY,distance);
   loading('WebGL初期化');
   renderer=new THREE.WebGLRenderer({alpha:true,antialias:false});
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
@@ -298,9 +330,10 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   function resize(){
     const w=layer.clientWidth,h=layer.clientHeight;
     if(!w||!h)throw new Error('表示領域が 0px です');
-    const half=Math.max(.69,.33*h/w);
+    const half=Math.max(headY*1.1,.42*h/w);
     halfHeight=half;
     halfWidth=half*w/h;
+    shell.scale.x=halfWidth*3.2;
     camera.aspect=w/h;
     camera.fov=THREE.MathUtils.radToDeg(2*Math.atan(half/distance));
     camera.updateProjectionMatrix();
@@ -337,7 +370,6 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
       const gain=1-Math.exp(-12*dt);
       const offset=value=>THREE.MathUtils.clamp(value/Math.max(100,view.z),-.45,.45);
       camera.position.x+=((view?offset(view.x):0)-camera.position.x)*gain;
-      const centerY=headY-.29;
       camera.position.y+=(centerY+(view?offset(view.y):0)-camera.position.y)*gain;
       camera.projectionMatrix.elements[8]=-camera.position.x/halfWidth;
       camera.projectionMatrix.elements[9]=-(camera.position.y-centerY)/halfHeight;

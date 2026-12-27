@@ -51,6 +51,8 @@ let settings=Object.assign({
   voiceEngine:'device',chibiVoice:'mio',
   voiceVolume:1,proactive:true,gmailClientId:''
 },store.get('settings',{}));
+// v30 では Three.js の canvas の data-engine が音声設定に混入することがあった。
+if(settings.voiceEngine?.startsWith('three.js')){settings.voiceEngine='device';saveSettings()}
 if(settings.customKey&&!settings.openaiKey){settings.openaiKey=settings.customKey;settings.openaiModel=settings.customModel||settings.openaiModel}
 if(settings.provider==='custom')settings.provider='chatgpt';
 let log=store.get('chatlog',[]);
@@ -61,7 +63,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=30;
+const homeVersion=31;
 const debugPanel=$('#avatarDebug');
 debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');
@@ -91,7 +93,7 @@ function showDiagnostics(d,phase,error='なし'){
   const state=canvas?canvasState(canvas,rect):'未作成';
   const css=rect?Math.round(rect.width)+'×'+Math.round(rect.height):'—';
   const buffer=gl?gl.drawingBufferWidth+'×'+gl.drawingBufferHeight:'—';
-  const bg=getComputedStyle($('#app')).backgroundImage==='none'?'単色':'教室';
+  const bg=getComputedStyle($('#app')).backgroundImage==='none'?'単色':'白い部屋';
   $('#avatarDebug').textContent=[
     'v'+homeVersion+' '+phase+' '+d.frames+'f '+d.bytes+' B',
     'CSS '+css+' GL '+buffer+' DPR '+devicePixelRatio,
@@ -128,7 +130,7 @@ async function syncAvatar(){
   const timeout=setTimeout(()=>failed(new DOMException('45秒経過','TimeoutError')),45000);
   session.signal.addEventListener('abort',()=>{clearTimeout(timeout);clearInterval(refresh)},{once:true});
   try{
-    const {startAvatar}=await import('./avatar.mjs?v=30');
+    const {startAvatar}=await import('./avatar.mjs?v=31');
     if(session.signal.aborted)return;
     let greeted=false;
     function ready(){
@@ -171,7 +173,7 @@ function toggleRoomView(){
   roomView.requestPermissions().catch(()=>{});
 }
 window.addEventListener('pagehide',stopRoomView);
-import('./vendor/window-box-standalone.mjs?v=30').then(({WindowBoxElement,createBrowserSources})=>{
+import('./vendor/window-box-standalone.mjs?v=31').then(({WindowBoxElement,createBrowserSources})=>{
   const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
   WindowBoxElement.registerDefaultSources(({engine,device,onSourceError})=>{
     const suite=createBrowserSources({
@@ -338,7 +340,7 @@ function loadChibiModule(){
     // 通常スクリプトとして読み込む（動的importに依存しない）
     chibiModulePromise=new Promise((res,rej)=>{
       const sc=document.createElement('script');
-      sc.src='chibi.js?v=30';
+      sc.src='chibi.js?v=31';
       sc.onload=()=>{
         if(window.ChibiTTS){chibiModule=window.ChibiTTS;res(chibiModule)}
         else rej(new Error('chibi.jsを読み込めませんでした'));
@@ -491,12 +493,7 @@ function tick(){
   $('#lvBadge').textContent='Lv.'+(1+days);
   $('#loginDays').textContent='通算'+days+'日';
   $('#exp').style.width=((days%7)/7*100)+'%';
-  const h=d.getHours();
-  $('#tint').style.background=
-    (h<5||h>=19)?'linear-gradient(180deg,rgba(8,10,40,.35),transparent 45%,rgba(5,5,25,.4))':
-    h<8?'linear-gradient(180deg,rgba(255,170,90,.16),transparent 45%,rgba(40,25,60,.22))':
-    h>=16?'linear-gradient(180deg,rgba(255,120,80,.18),transparent 45%,rgba(40,20,55,.25))':
-    'linear-gradient(180deg,rgba(120,160,255,.08),transparent 40%,rgba(10,10,35,.18))';
+
 }
 setInterval(tick,1000);tick();
 $('#playerName').textContent=settings.playerName||'あなた';
@@ -1748,7 +1745,7 @@ function renderSettingsSheet(msg){
     <p class="sheetSubTitle">音声（読み上げ）</p>
     ${[['device','端末の音声','いま使っている読み上げ。そのまま使えます。'],
        ['chibi','chibi-tts','ブラウザの中だけで動く日本語音声合成（声は mio / yamato、初回だけ約10MBのモデルを読み込みます）。']]
-      .map(e=>`<button type="button" class="engineCard${settings.voiceEngine===e[0]?' sel':''}" data-engine="${e[0]}" aria-pressed="${settings.voiceEngine===e[0]}">
+      .map(e=>`<button type="button" class="engineCard${settings.voiceEngine===e[0]?' sel':''}" data-voice-engine="${e[0]}" aria-pressed="${settings.voiceEngine===e[0]}">
         <b>${e[1]}${settings.voiceEngine===e[0]?'（選択中）':''}</b><small>${e[2]}</small></button>`).join('')}
     ${settings.voiceEngine==='chibi'?`
       <p class="note" id="chibiStatus">${esc(chibiStatus||'ブラウザの中だけで合成します。初回だけ約10MBのモデルを読み込み、次からはキャッシュを使います。読み上げるテキストはサーバーへ送りません。読み上げられないときは端末の音声に切り替えます。')}</p>
@@ -1850,12 +1847,12 @@ function renderSettingsSheet(msg){
           const r=rs[+b.dataset.i];
           settings.city=r.name;settings.lat=r.latitude;settings.lon=r.longitude;saveSettings();
           await loadWeather();bubble(`天気の都市を${r.name}に変えたよ。`);
-          renderSettingsSheet(`天気の都市を${r.name}に変えたよ。`);
+          if(b.isConnected&&!$('#sheet').hidden)renderSettingsSheet(`天気の都市を${r.name}に変えたよ。`);
         });
       }catch{$('#cityResults').innerHTML='<p class="note">検索できなかったよ。通信を確認してね。</p>'}
     };
-    document.querySelectorAll('[data-engine]').forEach(b=>b.onclick=()=>{
-      settings.voiceEngine=b.dataset.engine;saveSettings();
+    $('#sheetBody').querySelectorAll('button[data-voice-engine]').forEach(b=>b.onclick=()=>{
+      settings.voiceEngine=b.dataset.voiceEngine;saveSettings();
       if(settings.voiceEngine==='chibi'){
         chibiFailed=false;
         renderSettingsSheet();
