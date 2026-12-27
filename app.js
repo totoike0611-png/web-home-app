@@ -3,8 +3,7 @@ const $=s=>document.querySelector(s);
 /* ---------- 画面の高さ合わせ（iPhoneで上/下に寄る対策） ----------
    ホーム画面追加時(standalone)は100dvh/innerHeightがステータスバー分だけ
    画面より短くなることがあるため、実画面の高さ(screen)まで伸ばす。
-   ただし上端に固定したまま伸ばすと下部（吹き出し・ドック）やアバターが
-   下に寄りすぎるため、伸ばした分の半分だけ全体を上へずらして上下中央に置く。
+   画面下端を固定し、従来の中央寄せはアバターだけに適用する。
    キーボード表示中はvisualViewportの高さに合わせて入力欄を隠さない。 */
 (function fitAppHeight(){
   const root=document.documentElement;
@@ -13,19 +12,17 @@ const $=s=>document.querySelector(s);
     const standalone=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
     let h=vv?vv.height:window.innerHeight;
     let top=vv?vv.offsetTop:0;
+    let avatarTop=0;
     const keyboard=vv&&vv.height<window.innerHeight-120;
     if(standalone&&!keyboard){
       const portrait=window.innerHeight>=window.innerWidth;
       const screenH=portrait?Math.max(screen.width,screen.height):Math.min(screen.width,screen.height);
       const visibleH=Math.max(window.innerHeight,h);
-      if(screenH>visibleH){
-        h=screenH;
-        top=-(screenH-visibleH)/2;
-      }else{
-        h=visibleH;
-        top=0;
-      }
+      h=Math.max(screenH,visibleH);
+      top=0;
+      avatarTop=-(h-visibleH)/2;
     }
+    root.style.setProperty('--avatar-top',Math.round(avatarTop)+'px');
     root.style.setProperty('--app-h',Math.round(h)+'px');
     root.style.setProperty('--app-top',Math.round(top)+'px');
   }
@@ -69,7 +66,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=33;
+const homeVersion=34;
 const debugPanel=$('#avatarDebug');
 debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');

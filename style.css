@@ -11,9 +11,6 @@ img{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 .sheet-up{animation:sheetUp .28s ease-out}
 @keyframes waveBar{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
 
-/* iPhoneのホーム画面追加時(standalone)は100dvhが画面より短くなり下に余白が出るため、
-   JSが実画面高さを--app-hに入れ、伸ばした分の半分を--app-topで上へずらして
-   上下中央に置く（下に寄りすぎ防止）。JS無効時は100dvhにフォールバック */
 #app{position:fixed;top:var(--app-top,0px);left:0;right:0;margin:0 auto;height:100vh;height:var(--app-h,100vh);width:100%;max-width:520px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 0 60px rgba(0,0,0,.5)}
 /* WebGL の初期化中・切断中も白い部屋を表示 */
 #app{background:linear-gradient(110deg,#d5dbe2,#fff 55%,#dce1e7)}
@@ -23,7 +20,7 @@ img{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 #avatarLayer::after{inset:20% 16% 37%;background:radial-gradient(ellipse at 48% 38%,white 28%,#f2f4f6 72%,#dce1e6);box-shadow:inset 0 -5px 15px #63708318}
 #roomView{position:absolute;top:0;right:0;bottom:0;left:0;--wb-min-height:0;pointer-events:none;visibility:hidden}
 #avatarLayer{position:absolute;top:0;right:0;bottom:0;left:0;z-index:0;pointer-events:none}
-.avatar3d{position:relative;z-index:1;display:block;width:100%;height:100%;touch-action:pan-y pinch-zoom;pointer-events:auto}
+.avatar3d{position:relative;top:var(--avatar-top,0px);z-index:1;display:block;width:100%;height:100%;touch-action:pan-y pinch-zoom;pointer-events:auto}
 
 header{position:relative;z-index:10;flex-shrink:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 0}
 #playerRow{display:flex;align-items:center;gap:8px}
@@ -81,7 +78,7 @@ header{position:relative;z-index:10;flex-shrink:0;padding:calc(env(safe-area-ins
 #bgmPct{width:40px;flex-shrink:0;text-align:right;font-size:14px;font-weight:900;font-variant-numeric:tabular-nums}
 #bgmNote{margin:8px 0 0;font-size:11px;font-weight:700;line-height:1.5;color:rgba(224,242,254,.9)}
 
-#bottom{position:relative;z-index:10;flex-shrink:0;padding:0 12px calc(env(safe-area-inset-bottom) + 4px)}
+#bottom{position:relative;z-index:10;flex-shrink:0;padding:0 12px}
 #bubbleRow{margin-bottom:12px;display:flex;max-width:100%;align-items:flex-end;gap:8px}
 #bubble{position:relative;display:block;flex:1;min-width:0;background:rgba(255,253,245,.95);padding:16px 16px 12px;text-align:left}
 #bubble:active{transform:scale(.98)}
@@ -131,7 +128,7 @@ header{position:relative;z-index:10;flex-shrink:0;padding:calc(env(safe-area-ins
 #send{height:40px;width:40px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:#ff4d6d;color:#fff;font-size:16px}
 #send:disabled{opacity:.4}
 
-#dock{margin-bottom:8px;display:grid;grid-template-columns:repeat(6,1fr);align-items:end;background:rgba(255,255,255,.95);padding:4px 4px 6px}
+#dock{border-bottom:0;border-bottom-left-radius:0;border-bottom-right-radius:0;display:grid;grid-template-columns:repeat(6,1fr);align-items:end;background:#fff;padding:4px 4px max(6px,env(safe-area-inset-bottom,0px))}
 .dockBtn{display:flex;flex-direction:column;align-items:center;gap:0;padding:2px 0}
 .dockBtn .ic{display:flex;height:48px;width:48px;align-items:center;justify-content:center;transition:transform .15s}
 .dockBtn:active .ic{transform:scale(.9)}
