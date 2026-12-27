@@ -1,7 +1,7 @@
 const PREFIX='homeapp-v';
-const VERSION=14;
+const VERSION=15;
 const CACHE=PREFIX+VERSION;
-const ASSETS=['./','./index.html','./style.css','./app.js','./icons.js','./bg.js','./manifest.webmanifest',
+const ASSETS=['./','./index.html','./style.css','./app.js','./vendor/window-box-standalone.mjs','./icons.js','./bg.js','./manifest.webmanifest',
 './assets/bg-room.jpg','./assets/tachie-ghost-front.png','./assets/tachie-ghost-side.png',
 './icons/icon-192.png','./icons/icon-512.png','./icons/apple-touch-icon.png'];
 // chibi.js（chibi-tts）は設定で選んだときだけ読み込むので事前キャッシュしない。

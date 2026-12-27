@@ -16,12 +16,18 @@
 </head>
 <body>
 <div id="app">
-  <img id="bg" src="assets/bg-room.jpg" alt="" aria-hidden="true" draggable="false">
-  <div id="bgShade" aria-hidden="true"></div>
-  <div id="tachieWrap" aria-hidden="true">
-    <img id="tachieFront" class="tachie on" src="assets/tachie-ghost-front.png" alt="" draggable="false">
-    <img id="tachieSide" class="tachie" src="assets/tachie-ghost-side.png" alt="" draggable="false">
-  </div>
+  <window-box id="roomView" disabled mode="auto" room="none" aria-hidden="true">
+    <div data-depth="18">
+      <img id="bg" src="assets/bg-room.jpg" alt="" aria-hidden="true" draggable="false">
+      <div id="bgShade" aria-hidden="true"></div>
+    </div>
+    <div data-depth="3">
+      <div id="tachieWrap" aria-hidden="true">
+        <img id="tachieFront" class="tachie on" src="assets/tachie-ghost-front.png" alt="" draggable="false">
+        <img id="tachieSide" class="tachie" src="assets/tachie-ghost-side.png" alt="" draggable="false">
+      </div>
+    </div>
+  </window-box>
   <div id="tint" aria-hidden="true"></div>
 
   <header>

@@ -59,6 +59,65 @@ let weatherData=null;
 const lines=['今日も無理しないでね。','雪の部屋、落ち着くね。','何か手伝えることはある？','水分と休憩、大事だよ。','気になる銘柄、材料を調べようか。','話しかけてくれるとうれしいな。','お茶でも飲んで、ひと息つこう。','今日の歩数、のぞいてみる？'];
 let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
+/* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
+const roomView=$('#roomView');
+let roomReady=false;
+function refreshRoomToggle(){
+  const button=$('#roomToggle');
+  if(!button)return;
+  const on=!roomView.hasAttribute('disabled');
+  button.disabled=!roomReady;
+  button.classList.toggle('pink',on);
+  button.setAttribute('aria-pressed',String(on));
+  button.textContent='視線・視差 '+(on?'オン':'オフ');
+}
+function stopRoomView(){
+  roomView.setAttribute('disabled','');
+  $('#bg').style.removeProperty('transform');
+  refreshRoomToggle();
+}
+function toggleRoomView(){
+  if(!roomReady)return;
+  if(!roomView.disabled)return stopRoomView();
+  roomView.classList.add('idle');
+  roomView.disabled=false;
+  refreshRoomToggle();
+  // 入力は独立して動作する。片方の拒否で他方を止めない。
+  roomView.requestPermissions().catch(()=>{});
+}
+window.addEventListener('pagehide',stopRoomView);
+import('./vendor/window-box-standalone.mjs').then(({WindowBoxElement,createBrowserSources,computeLayerShift})=>{
+  const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
+  WindowBoxElement.registerDefaultSources(({engine,device,onSourceError})=>{
+    const suite=createBrowserSources({
+      config:engine.config,device,
+      camera:{
+        deferUntilGranted:true,
+        mediaPipeModuleUrl:base+'vision_bundle.mjs',
+        wasmBaseUrl:base+'wasm',
+        onError:error=>onSourceError(error,'camera')
+      }
+    });
+    return {...suite,sources:[suite.camera,suite.gyro]};
+  });
+  roomView.addEventListener('wb-source-error',event=>event.preventDefault());
+  const bg=$('#bg'),depth=Number(bg.parentElement.dataset.depth);
+  roomView.addEventListener('wb-frame',({detail:frame})=>{
+    const idle=frame.activeSource==='idle';
+    roomView.classList.toggle('idle',idle);
+    if(idle){
+      bg.style.removeProperty('transform');
+      return;
+    }
+    // 奥のレイヤーの縮小と移動で画面端に隙間が出ない分だけ補う。
+    const {scale,shiftXMm,shiftYMm}=computeLayerShift(frame.eye,depth);
+    const margin=Math.max(Math.abs(shiftXMm/frame.screenWidthMm),Math.abs(shiftYMm/frame.screenHeightMm));
+    bg.style.transform='scale('+((1+2*margin)/scale)+')';
+  });
+  roomReady=roomView instanceof WindowBoxElement && !!window.ResizeObserver;
+  refreshRoomToggle();
+}).catch(()=>stopRoomView());
+
 if(window.BG_ROOM)$('#bg').src=window.BG_ROOM;
 function iconImg(name){return `<img src="${ICONS[name]||''}" alt="" draggable="false">`}
 function saveSettings(){store.set('settings',settings)}
@@ -1629,6 +1688,10 @@ function renderSettingsSheet(msg){
       <p class="errText" id="nameError" role="alert"></p>
       <button class="act wide" type="submit">名前を保存する</button>
     </form>
+    <div class="voiceRow">
+      <button type="button" class="pillBtn" id="roomToggle" aria-describedby="roomPrivacy">視線・視差 オフ</button>
+    </div>
+    <p class="note" id="roomPrivacy">前面カメラとモーションセンサーで背景と立ち絵が動きます。映像は端末内で処理され、外部には送信されません。MediaPipe は利用統計を Google に送信します。</p>
     <p class="sheetSubTitle">天気の都市（現在：${esc(settings.city)}）</p>
     <form id="cityForm" class="inlineForm">
       <input id="cityQuery" placeholder="例：Osaka / Sapporo" aria-label="都市名（ローマ字）">
@@ -1712,6 +1775,8 @@ function renderSettingsSheet(msg){
     <button type="button" class="act sub" id="clearAppData">全データ消去</button>`);
     $('#clearAppData').onclick=clearAppData;
     $('#sProvider').value=settings.provider;
+    refreshRoomToggle();
+    $('#roomToggle').onclick=toggleRoomView;
     $('#nameForm').onsubmit=e=>{
       e.preventDefault();
       const p=$('#sPlayer').value.trim(),c=$('#sChar').value.trim();
