@@ -1,5 +1,5 @@
 const PREFIX='homeapp-v';
-const VERSION=18;
+const VERSION=19;
 const CACHE=PREFIX+VERSION;
 const ASSETS=['./','./index.html','./style.css','./app.js','./vendor/window-box-standalone.mjs','./icons.js','./bg.js','./manifest.webmanifest',
 './assets/bg-room.jpg','./assets/tachie-ghost-front.png','./assets/tachie-ghost-side.png',

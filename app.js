@@ -1723,7 +1723,7 @@ function renderSettingsSheet(msg){
     <div class="voiceRow">
       <button type="button" class="pillBtn" id="avatarToggle">3Dアバター オフ</button>
     </div>
-    <p class="note">Victoria Rubin（約15MB） — VRoid Project（pixiv）の公式サンプルモデル（CC0）</p>
+    <p class="note">Sendagaya Shino（約15MB） — VRoid Project（pixiv）の公式サンプルモデル（CC0）</p>
     <div class="voiceRow">
       <button type="button" class="pillBtn" id="roomToggle" aria-describedby="roomPrivacy">視線・視差 オフ</button>
     </div>

@@ -4,7 +4,7 @@ import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
 import {CompanionGazeController} from './vendor/window-box-standalone.mjs';
 
 export async function startAvatar(room,portrait,signal,failed){
-  const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Victoria_Rubin.vrm',{signal});
+  const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Sendagaya_Shino.vrm',{signal});
   if(!response.ok)throw new Error('VRM HTTP '+response.status);
   const bytes=await response.arrayBuffer();
   signal.throwIfAborted();
@@ -30,8 +30,12 @@ export async function startAvatar(room,portrait,signal,failed){
   VRMUtils.rotateVRM0(vrm);
   const bone=name=>vrm.humanoid.getNormalizedBoneNode(name);
   const neck=bone('neck')||bone('head');
-  bone('leftUpperArm').rotation.z=-1.24;
-  bone('rightUpperArm').rotation.z=1.24;
+  // rotateVRM0 はルートを回す。ローカルでは左腕が -X、右腕が +X に伸びる。
+  // 上腕は少し外に開き、前腕はほぼ鉛直にする。視線と呼吸は腕に触れない。
+  for(const [side,sign] of [['left',1],['right',-1]]){
+    bone(side+'UpperArm').rotation.z=sign*THREE.MathUtils.degToRad(76);
+    bone(side+'LowerArm').rotation.z=sign*THREE.MathUtils.degToRad(9);
+  }
   const scene=new THREE.Scene();
   const light=new THREE.DirectionalLight(0xfff5ec,2);
   light.position.set(1,2,3);
