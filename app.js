@@ -73,7 +73,6 @@ function setPose(side){
   $('#tachieSide').classList.toggle('on',!!side);
 }
 setPose(settings.side);
-applyTachie();
 function talk(){
   setPose(!settings.side);saveSettings();
   const t=lines[lineIdx++%lines.length];
@@ -437,7 +436,7 @@ const SYS="あなたはμ's。短く率直な日本語で答えてください�
 async function fetchJson(url,opts,label){
   const ctrl=new AbortController();const to=setTimeout(()=>ctrl.abort(),90000);
   try{
-    const r=await fetch(url,{...opts,signal:ctrl.signal});
+    const r=await fetch(url,{...opts,redirect:'error',signal:ctrl.signal});
     const t=await r.text();
     let j=null;try{j=JSON.parse(t)}catch{}
     if(!r.ok)throw new Error(label+' HTTP '+r.status+(j&&j.error&&j.error.message?' '+String(j.error.message).slice(0,120):''));
@@ -499,18 +498,21 @@ async function send(text){
   else if(settings.tts&&!ttsUnlocked)speak('考え中だよ。',true);
   busy=true;$('#input').value='';$('#send').disabled=true;
   addLog('user',text);
+  const auto=settings.provider==='auto';
   const first=route(text);
   setPose(true);
   bubble(AI_NAMES[first]+'に振りました。考え中…');
   updateVoiceUI();
-  // 失敗時は設定済みの他担当へ順にフォールバック（ローカル優先で個人情報を外に出しにくく）
-  const order=[first,...['desktop','mac','chatgpt','grok','claude','gemini'].filter(p=>p!==first&&aiConfigured(p))];
+  const order=[first];
+  if(auto)order.push(...['desktop','mac','chatgpt','grok','claude','gemini'].filter(p=>p!==first&&aiConfigured(p)));
   let reply='',used=first,lastErr=null;
   for(const p of order){
     try{reply=await callProvider(p,text);if(reply){used=p;break}lastErr=new Error(AI_NAMES[p]+'の返事が空でした')}
     catch(e){lastErr=e}
   }
-  if(!reply){used='offline';reply=offlineReply(text)+(lastErr?'\n（接続できませんでした: '+lastErr.message+'）':'')}
+  if(!reply&&!auto){
+    reply=AI_NAMES[first]+'から応答を取得できませんでした。他のAIには送信していません。設定と接続を確認してください。';
+  }else if(!reply){used='offline';reply=offlineReply(text)+(lastErr?'\n（接続できませんでした: '+lastErr.message+'）':'')}
   else if(used!==first)reply+='\n（'+AI_NAMES[first]+'に接続できなかったので'+AI_NAMES[used]+'が答えたよ）';
   addLog('assistant',reply,AI_NAMES[used]);
   setPose(false);
@@ -1137,9 +1139,25 @@ async function fetchIcal(url){
     return parseIcal(text);
   }finally{clearTimeout(timer)}
 }
+// 自動更新は通信終了から最低5分空ける。保存できない場合も同じ画面内で連打しない。
+const refreshTimes=new Map();
+function recordRefresh(key,times){
+  refreshTimes.set(key,times);
+  store.set(key,times);
+}
+function beginRefresh(key,manual){
+  const now=Date.now();
+  const previous=refreshTimes.get(key)||store.get(key,null);
+  if(!manual&&previous?.retryAt>now)return false;
+  recordRefresh(key,{attemptedAt:now,retryAt:now+300000});
+  return true;
+}
+function finishRefresh(key){
+  recordRefresh(key,{...refreshTimes.get(key),retryAt:Date.now()+300000});
+}
 async function refreshIcal(manual){
   const url=store.get('icalUrl','');
-  if(!url||calFetching)return;
+  if(!url||calFetching||!beginRefresh('icalRefresh',manual))return;
   calFetching=true;
   if(manual)renderCalendarSheet('Googleカレンダーを確認中…');
   try{
@@ -1149,6 +1167,7 @@ async function refreshIcal(manual){
   }catch(e){
     calMsg='URLから直接取得できなかったよ（Google側の制限の可能性）。下の「.icsファイルを取り込む」か、Googleカレンダーを開いて確認してね。';
   }finally{
+    finishRefresh('icalRefresh');
     calFetching=false;
     if(!$('#sheet').hidden&&$('#sheetTitle').textContent==='カレンダー')renderCalendarSheet();
   }
@@ -1318,13 +1337,14 @@ async function fetchTopics(){
   return lines.slice(0,5);
 }
 async function refreshTopics(manual){
-  if(topicsFetching)return;
+  if(topicsFetching||!beginRefresh('topicsRefresh',manual))return;
   topicsFetching=true;
   if(manual)renderSnsSheet();
   try{
     const lines=await fetchTopics();
     if(lines.length)store.set('topics',{lines,updatedAt:new Date().toISOString()});
   }catch(e){/* 失敗時は前回のトピックを残す */}
+  finishRefresh('topicsRefresh');
   topicsFetching=false;
   if(!$('#sheet').hidden&&$('#sheetTitle').textContent==='X・注目トピック')renderSnsSheet();
 }
@@ -1387,7 +1407,7 @@ async function gmailConnect(){
         gmailToken=resp.access_token;
         gmailTokenExp=Date.now()+(+resp.expires_in||3600)*1000;
         mailError='';
-        await fetchMail();
+        await fetchMail(true);
       },
       error_callback:()=>{mailError='連携がキャンセルされたか、ポップアップがブロックされたよ。';renderMailSheet()}
     });
@@ -1401,8 +1421,8 @@ async function gmailApi(path){
   if(!r.ok)throw new Error('Gmailから取得できなかったよ（HTTP '+r.status+'）。Gmail APIが有効か確認してね。');
   return r.json();
 }
-async function fetchMail(){
-  if(mailFetching||!gmailToken)return;
+async function fetchMail(manual=false){
+  if(mailFetching||!gmailToken||!beginRefresh('mailRefresh',manual))return;
   mailFetching=true;renderMailSheet();
   try{
     const label=await gmailApi('labels/INBOX');
@@ -1422,6 +1442,7 @@ async function fetchMail(){
     store.set('mail',{unreadCount:label.messagesUnread??0,items,note:'Gmail',updatedAt:new Date().toISOString()});
     mailError='';
   }catch(e){mailError=e.message}
+  finishRefresh('mailRefresh');
   mailFetching=false;updateMailBadge();renderMailSheet();
 }
 function renderMailSheet(){
@@ -1476,7 +1497,7 @@ function renderMailSheet(){
   const connectBtn=$('#mailConnect');
   if(connectBtn)connectBtn.onclick=gmailConnect;
   $('#mailRefresh').onclick=()=>{
-    if(tokenValid)fetchMail();
+    if(tokenValid)fetchMail(true);
     else if(settings.gmailClientId)gmailConnect();
     else{mailError='先にGmail連携の設定をしてね。';renderMailSheet()}
   };
@@ -1545,6 +1566,21 @@ function tachieCard(selected,label,note,thumb,attrs){
   </button>`;
 }
 let settingsTab='basic',watchGroup='保有';
+function clearAppData(){
+  if(!confirm('この端末の本アプリの設定、APIキー、会話、予定、メール情報、歩数、旧形式を含む銘柄データなどをすべて消去します。元に戻せません。消去しますか？'))return;
+  try{
+    // 旧形式を残すと loadStocks が再取り込みする。
+    localStorage.removeItem('holdings');
+    for(const key of Object.keys(localStorage)){
+      if(key.startsWith('homeapp:'))localStorage.removeItem(key);
+    }
+  }catch{
+    alert('データを完全に消去できませんでした。ブラウザの保存設定を確認してください。');
+    return;
+  }
+  gmailToken=null;
+  location.reload();
+}
 function renderSettingsSheet(msg){
   const tab=settingsTab;
   const tabs=`<div class="setTabs" role="tablist" aria-label="設定の種類">
@@ -1650,7 +1686,7 @@ function renderSettingsSheet(msg){
       <option value="grok">Grok（リサーチ・アイデア）</option><option value="claude">Claude（考える・組み立て）</option>
       <option value="gemini">Gemini（クリエイティブ）</option>
       <option value="offline">オフライン</option></select></label>
-    <p class="note">自動の振り分け: リサーチ/アイデア→Grok、組み立て/構成→Claude、画像/デザイン→Gemini、言い換え→Mac Qwen、考え/要約/下書き→デスクトップQwen、その他→ChatGPT。接続できない担当は、設定済みの他担当（ローカル優先）へ自動で切り替えます。</p>
+    <p class="note">自動の振り分け: リサーチ/アイデア→Grok、組み立て/構成→Claude、画像/デザイン→Gemini、言い換え→Mac Qwen、考え/要約/下書き→デスクトップQwen、その他→ChatGPT。自動の場合のみ、接続失敗時に他の設定済みAI（外部AIを含む）へ切り替えます。手動指定時は指定先だけに送信します。履歴は共通です。</p>
     <p class="note">ローカルQwen例: http://100.x.x.x:1235（Tailscale）。httpsで公開したPWAからhttpへはブラウザがブロックするため、Tailscale Serve等でhttps化するか、ローカルhttpで開いてください。PC/Macがスリープ中・Bionic停止中は接続できません。</p>
     <p class="note"><b>「Load failed」が出たらCORSが原因です。</b>Mac/PCのBionicを開き、「ローカルモデルAPI」（開発者）の画面で<b>CORSをオン</b>にして、サーバーを一度止めて再起動してください。その後この画面で「AI接続テスト」をもう一度押してください。iPhoneにもTailscaleアプリを入れて同じアカウントで接続しておく必要があります。Tailscale ServeのURLはポートなし（例: https://macbook-air.〜.ts.net）で入れてください。</p>
     <label>デスクトップQwen URL（思考用）<input id="sDesk" placeholder="http://100.x.x.x:1235" value="${esc(settings.desktopUrl)}"></label>
@@ -1670,7 +1706,11 @@ function renderSettingsSheet(msg){
     <button class="act sub" id="sTest" type="button">AI接続テスト（設定済み全て）</button>
     <p id="sMsg" class="note"></p>
     <p class="sheetSubTitle">iPhoneホーム画面に追加</p>
-    <p>Safariで開く → 共有ボタン →「ホーム画面に追加」→ 追加。</p>`);
+    <p>Safariで開く → 共有ボタン →「ホーム画面に追加」→ 追加。</p>
+    <p class="sheetSubTitle">端末内のデータ</p>
+    <p class="note">他のタブでこのアプリを閉じてから消去してください。外部サービスのデータや連携許可は残ります。</p>
+    <button type="button" class="act sub" id="clearAppData">全データ消去</button>`);
+    $('#clearAppData').onclick=clearAppData;
     $('#sProvider').value=settings.provider;
     $('#nameForm').onsubmit=e=>{
       e.preventDefault();
@@ -1832,3 +1872,5 @@ updateVoiceUI();
 if('serviceWorker' in navigator){
   window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 }
+
+applyTachie();
