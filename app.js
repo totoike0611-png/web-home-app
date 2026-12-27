@@ -48,7 +48,7 @@ let settings=Object.assign({
   claudeKey:'',claudeModel:'claude-sonnet-4-5',geminiKey:'',geminiModel:'gemini-2.5-flash',
   desktopModel:'qwen3.5-4b',macModel:'qwen3.5-2b',stepsGoal:8000,
   playerName:'あなた',charName:"μ's",bgmVolume:0.35,bgmMuted:false,
-  tachieStyle:'ghost',tachieOutfit:'pajama',voiceEngine:'device',chibiVoice:'mio',
+  avatar3D:false,tachieStyle:'ghost',tachieOutfit:'pajama',voiceEngine:'device',chibiVoice:'mio',
   voiceVolume:1,proactive:true,gmailClientId:''
 },store.get('settings',{}));
 if(settings.customKey&&!settings.openaiKey){settings.openaiKey=settings.customKey;settings.openaiModel=settings.customModel||settings.openaiModel}
@@ -61,6 +61,38 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
+let avatarSession=null;
+function refreshAvatarToggle(){
+  const button=$('#avatarToggle');
+  if(!button)return;
+  const on=settings.avatar3D;
+  button.classList.toggle('pink',on);
+  button.setAttribute('aria-pressed',String(on));
+  button.textContent='3Dアバター '+(on?(avatarSession?.ready?'オン':'読み込み中…'):'オフ');
+}
+async function syncAvatar(){
+  avatarSession?.abort();
+  avatarSession=null;
+  refreshAvatarToggle();
+  if(!settings.avatar3D)return;
+  const session=avatarSession=new AbortController();
+  function failed(){
+    if(session.signal.aborted)return;
+    settings.avatar3D=false;
+    saveSettings();
+    syncAvatar();
+    notice('3Dアバターを表示できないため、2D立ち絵に戻しました。');
+  }
+  try{
+    const {startAvatar}=await import('./avatar.mjs');
+    if(session.signal.aborted)return;
+    await startAvatar(roomView,$('#tachieWrap'),session.signal,failed);
+    if(session.signal.aborted)return;
+    session.ready=true;
+    refreshAvatarToggle();
+  }catch{failed()}
+}
+syncAvatar();
 let roomReady=false;
 function refreshRoomToggle(){
   const button=$('#roomToggle');
@@ -1689,6 +1721,10 @@ function renderSettingsSheet(msg){
       <button class="act wide" type="submit">名前を保存する</button>
     </form>
     <div class="voiceRow">
+      <button type="button" class="pillBtn" id="avatarToggle">3Dアバター オフ</button>
+    </div>
+    <p class="note">Seed-san model by VirtualCast, Inc.（約11MB）</p>
+    <div class="voiceRow">
       <button type="button" class="pillBtn" id="roomToggle" aria-describedby="roomPrivacy">視線・視差 オフ</button>
     </div>
     <p class="note" id="roomPrivacy">前面カメラとモーションセンサーで背景と立ち絵が動きます。映像は端末内で処理され、外部には送信されません。MediaPipe は利用統計を Google に送信します。</p>
@@ -1776,6 +1812,12 @@ function renderSettingsSheet(msg){
     $('#clearAppData').onclick=clearAppData;
     $('#sProvider').value=settings.provider;
     refreshRoomToggle();
+    refreshAvatarToggle();
+    $('#avatarToggle').onclick=()=>{
+      settings.avatar3D=!settings.avatar3D;
+      saveSettings();
+      syncAvatar();
+    };
     $('#roomToggle').onclick=toggleRoomView;
     $('#nameForm').onsubmit=e=>{
       e.preventDefault();
