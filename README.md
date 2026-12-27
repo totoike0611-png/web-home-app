@@ -83,10 +83,10 @@ Service Workerとホーム画面追加は、https または localhost でのみ�
 
 ## 3Dアバター
 
-設定 → 基本 →「3Dアバター」で、雪の部屋の立ち絵を Vita に切り替えられます。既定はオフで、選択は保存されます。オンのときだけ jsDelivr から Three.js と @pixiv/three-vrm を読み込みます。WebGL 2 と import map に対応するブラウザが必要です。モデル（約14MB）は Service Worker のキャッシュ対象外で、通常の HTTP キャッシュ設定に従います。オフにするか読み込みに失敗すると、2D立ち絵に戻ります。
+設定 → 基本 →「3Dアバター」で、雪の部屋の立ち絵を Victoria Rubin に切り替えられます。既定はオフで、選択は保存されます。オンのときだけ jsDelivr から Three.js と @pixiv/three-vrm を読み込みます。WebGL 2 と import map に対応するブラウザが必要です。モデル（約15MB）は Service Worker のキャッシュ対象外で、通常の HTTP キャッシュ設定に従います。オフにするか読み込みに失敗すると、2D立ち絵に戻ります。
 
 「視線・視差」をオンにしてカメラやモーションセンサーの利用を許可すると、window-box が推定した顔の位置や端末の傾きに合わせて目と首が動きます。センサー入力がない場合はポインターを追い、入力がなければ正面を向きます。瞬きと呼吸の動きは自動です。
 
-**Vita — VRoid Project（pixiv）の公式サンプルモデル（CC0）**
+**Victoria Rubin — VRoid Project（pixiv）の公式サンプルモデル（CC0）**
 
-Vita（VRM 0.x、約14MB）は GitHub の [madjin/vrm-samples](https://github.com/madjin/vrm-samples/blob/master/vroid/beta/Vita.vrm) から取得します。
+Victoria Rubin（VRM 0.x、約15MB）は GitHub の [madjin/vrm-samples](https://github.com/madjin/vrm-samples/blob/master/vroid/beta/Victoria Rubin.vrm) から取得します。

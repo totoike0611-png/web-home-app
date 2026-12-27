@@ -4,7 +4,7 @@ import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
 import {CompanionGazeController} from './vendor/window-box-standalone.mjs';
 
 export async function startAvatar(room,portrait,signal,failed){
-  const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Vita.vrm',{signal});
+  const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Victoria_Rubin.vrm',{signal});
   if(!response.ok)throw new Error('VRM HTTP '+response.status);
   const bytes=await response.arrayBuffer();
   signal.throwIfAborted();
