@@ -3,6 +3,65 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {VRMLoaderPlugin,VRMUtils} from '@pixiv/three-vrm';
 import {CompanionGazeController} from './vendor/window-box-standalone.mjs';
 
+// 各時刻の姿勢を絶対角で求め、フレームをまたいで回転を加算しない。
+function smooth(t){
+  const u=Math.max(0,Math.min(1,t));
+  return u*u*(3-2*u);
+}
+function pulse(t){
+  return t>0&&t<1?Math.sin(Math.PI*t)**2:0;
+}
+function createMotion(random=Math.random){
+  let time=0,greeting=0,ack=null;
+  const schedule=()=>time+4+random()*9;
+  let next=schedule()+2.6;
+  function tap(){
+    if(time-greeting<2.6)return;
+    greeting=time;
+    next=schedule()+2.6;
+  }
+  function update(dt){
+    time+=dt;
+    if(time>=next){
+      ack={start:time,count:random()<.45?2:1,period:.63+.24*random(),
+        depth:.09+.085*random(),tilt:random()<.4?(random()<.5?-1:1):0,
+        hand:random()<.24};
+      next=schedule()+1.8;
+    }
+    const t=time-greeting;
+    const lift=smooth(t/.63)*smooth((2.6-t)/.68);
+    const wave=pulse((t-.42)/1.7)*Math.sin((t-.42)*Math.PI*3.5);
+    const bow=.19*pulse((t-.25)/1.52);
+    let dip=.105*pulse((t-.52)/.92),mouth=0,lean=0,small=0;
+    if(ack){
+      const age=time-ack.start;
+      const fade=greeting>=ack.start?1-smooth(t/.24):1;
+      const phase=age/ack.period;
+      const beat=fade*(pulse(phase)+(ack.count===2 ? .74*pulse(phase-1) : 0));
+      dip+=ack.depth*beat;
+      mouth=.24*beat;
+      lean=.12*ack.tilt*fade*pulse(age/1.8);
+      if(ack.hand)small=fade*pulse(age/1.6);
+      if(age>=1.8||fade===0)ack=null;
+    }
+    const sway=Math.sin(time*.94),breath=Math.sin(time*1.65);
+    return {breath,roll:.032*sway,bow,dip,mouth,smile:.78*lift,
+      yaw:.034*Math.sin(time*.73),tilt:.028*Math.sin(time*1.17)+lean,
+      arms:[1,-1].map(sign=>{
+        const raise=sign<0?lift:0;
+        const flick=sign<0?small:0;
+        const swing=.056*Math.sin(time*1.42+sign*.6);
+        const rest=sign*1.326+.02*sway;
+        // 右肘を前に出し、前腕を立てて肘を中心に振る。
+        return {x:swing*(1-raise)-.12*raise+.18*flick,
+          y:.87*raise+.36*flick,z:rest*(1-raise)-1.06*raise+.14*flick,
+          elbow:sign*.157*(1-raise)+raise*(2.43+.34*wave)
+            +flick*(.88+.16*Math.sin(time*11))};
+      })};
+  }
+  return {tap,update};
+}
+
 export async function startAvatar(room,portrait,signal,failed){
   const response=await fetch('https://raw.githubusercontent.com/madjin/vrm-samples/master/vroid/beta/Sendagaya_Shino.vrm',{signal});
   if(!response.ok)throw new Error('VRM HTTP '+response.status);
@@ -38,11 +97,8 @@ export async function startAvatar(room,portrait,signal,failed){
       upper:bone(side+'UpperArm'),lower:bone(side+'LowerArm')};
   });
   const smile=['happy','joy'].find(name=>vrm.expressionManager.getExpression(name));
-  let time=0,nextGesture=5+Math.random()*9,tilt=0,nod=0,reaction=0;
-  // 時間内だけ滑らかに立ち上げ、終了時に必ずゼロに戻す。
-  function pulse(remaining,duration){
-    return remaining>0?Math.sin(Math.PI*remaining/duration)**2:0;
-  }
+  const vowel=['aa','a'].find(name=>vrm.expressionManager.getExpression(name));
+  const motion=createMotion();
   const scene=new THREE.Scene();
   const light=new THREE.DirectionalLight(0xfff5ec,2);
   light.position.set(1,2,3);
@@ -57,10 +113,7 @@ export async function startAvatar(room,portrait,signal,failed){
   canvas.addEventListener('webglcontextlost',failed,{signal});
   canvas.className='avatar3d';
   canvas.addEventListener('click',()=>{
-    if(reaction<=0){
-      reaction=1.35;
-      nextGesture=time+5+Math.random()*9;
-    }
+    motion.tap();
     document.getElementById('charTap').click();
   },{signal});
   portrait.after(canvas);
@@ -98,35 +151,22 @@ export async function startAvatar(room,portrait,signal,failed){
       last=now;
       const target=(!room.hasAttribute('disabled')&&eye)||pointer||front;
       const pose=gaze.update(origin,target,dt);
-      time+=dt;
-      reaction=Math.max(0,reaction-dt);
-      nod=Math.max(0,nod-dt);
-      tilt=Math.sign(tilt)*Math.max(0,Math.abs(tilt)-dt);
-      if(time>=nextGesture){
-        if(Math.random()<.5)nod=1.1;
-        else tilt=Math.random()<.5?-1.9:1.9;
-        nextGesture=time+6+Math.random()*9;
-      }
-      const breath=Math.sin(time*1.65);
-      const sway=Math.sin(time*.94);
-      spine.rotation.z=.022*sway;
-      vrm.scene.position.y=.006*breath;
-      for(const {sign,shoulder,baseZ,upper,lower} of arms){
-        if(shoulder)shoulder.rotation.z=baseZ-sign*.026*breath;
-        // XYZ 順で下ろした腕を体の左右軸まわりに振る。
-        upper.rotation.set(.035*Math.sin(time*1.42+sign*.6),0,
-          sign*THREE.MathUtils.degToRad(76)+.012*sway);
-        lower.rotation.z=sign*THREE.MathUtils.degToRad(9);
-      }
-      const dip=Math.max(pulse(nod,1.1),pulse(reaction-.35,1));
-      const lean=Math.sign(tilt)*pulse(Math.abs(tilt),1.9);
-      neck.rotation.set(-pose.headPitchRad-.105*dip,
-        pose.headYawRad+.024*Math.sin(time*.73),
-        .019*Math.sin(time*1.17)+.095*lean,'YXZ');
-      if(smile)vrm.expressionManager.setValue(smile,.72*pulse(reaction,1.35));
-      // 首の回転分を除いた視線を角度に変換。
+      const m=motion.update(dt);
+      spine.rotation.set(-m.bow,0,m.roll);
+      vrm.scene.position.y=.008*m.breath;
+      arms.forEach(({sign,shoulder,baseZ,upper,lower},i)=>{
+        if(shoulder)shoulder.rotation.z=baseZ-sign*.032*m.breath;
+        const arm=m.arms[i];
+        upper.rotation.set(arm.x,arm.y,arm.z);
+        lower.rotation.z=arm.elbow;
+      });
+      // お辞儀の一部を首で戻し、残る下向きの動きを目で補う。
+      neck.rotation.set(-pose.headPitchRad-m.dip+.55*m.bow,
+        pose.headYawRad+m.yaw,m.tilt,'YXZ');
+      if(smile)vrm.expressionManager.setValue(smile,m.smile);
+      if(vowel)vrm.expressionManager.setValue(vowel,m.mouth);
       vrm.lookAt.yaw=pose.pupilX*90;
-      vrm.lookAt.pitch=-pose.pupilY*90;
+      vrm.lookAt.pitch=-pose.pupilY*90+THREE.MathUtils.radToDeg(.7*(m.dip+.45*m.bow));
       if(now>blink+100)blink=now+2800+Math.random()*2600;
       vrm.expressionManager.setValue('blink',Math.max(0,1-Math.abs(now-blink)/100));
       vrm.update(dt);
