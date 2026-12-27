@@ -1,6 +1,6 @@
-import * as THREE from './vendor/avatar-lib.mjs?v=31';
+import * as THREE from './vendor/avatar-lib.mjs?v=32';
 const {GLTFLoader,VRMLoaderPlugin,VRMUtils}=THREE;
-import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=31';
+import {CompanionGazeController} from './vendor/window-box-standalone.mjs?v=32';
 
 // 各時刻の姿勢を絶対角で求め、フレームをまたいで回転を加算しない。
 function smooth(t){
@@ -234,7 +234,7 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   const distance=1.55;
   let halfHeight,halfWidth;
   const headY=bone('head').getWorldPosition(new THREE.Vector3()).y;
-  const centerY=headY*.41;
+  const centerY=headY-.29;
   camera.position.set(0,centerY,distance);
   loading('WebGL初期化');
   renderer=new THREE.WebGLRenderer({alpha:true,antialias:false});
@@ -330,7 +330,7 @@ export async function startAvatar(room,layer,signal,failed,onReaction,isPlaying,
   function resize(){
     const w=layer.clientWidth,h=layer.clientHeight;
     if(!w||!h)throw new Error('表示領域が 0px です');
-    const half=Math.max(headY*1.1,.42*h/w);
+    const half=Math.max(.69,.33*h/w);
     halfHeight=half;
     halfWidth=half*w/h;
     shell.scale.x=halfWidth*3.2;

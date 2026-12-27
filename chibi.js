@@ -6303,7 +6303,7 @@ async function speakChibi(text, voice, volume, onLoading, externalCtx, onPlaybac
   let played = false;
   for (const part of parts) {
     if (gen !== generation) return played;
-    const { audio, sampleRate } = speaker.speak(part, { voice });
+    const { audio, sampleRate } = speaker.speak(part, { voice, speed: 0.95 });
     if (!audio.length) continue;
     await ctx.resume();
     if (ctx.state !== "running") {
@@ -6315,13 +6315,20 @@ async function speakChibi(text, voice, volume, onLoading, externalCtx, onPlaybac
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const gain = ctx.createGain();
-    gain.gain.value = Math.max(0, Math.min(1, volume));
+    // 波形の端で急に振幅が変わるクリック音を防ぐ。
+    const level = Math.max(0, Math.min(1, volume));
+    const fade = Math.min(0.005, buffer.duration / 2);
+    const start = ctx.currentTime;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(level, start + fade);
+    gain.gain.setValueAtTime(level, start + buffer.duration - fade);
+    gain.gain.linearRampToValueAtTime(0, start + buffer.duration);
     source.connect(gain).connect(ctx.destination);
     currentSource = source;
     played = true;
     await new Promise((resolve) => {
       source.onended = () => { onPlayback?.(false); resolve(); };
-      source.start();
+      source.start(start);
       onPlayback?.(true);
     });
     if (currentSource === source) currentSource = null;

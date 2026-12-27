@@ -52,7 +52,13 @@ let settings=Object.assign({
   voiceVolume:1,proactive:true,gmailClientId:''
 },store.get('settings',{}));
 // v30 では Three.js の canvas の data-engine が音声設定に混入することがあった。
-if(settings.voiceEngine?.startsWith('three.js')){settings.voiceEngine='device';saveSettings()}
+if(!['chibi','device'].includes(settings.voiceEngine))settings.voiceEngine='device';
+const savedVolume=settings.voiceVolume;
+settings.voiceVolume=Number.isFinite(+savedVolume)&&savedVolume!=null&&savedVolume!==''&&+savedVolume>=0
+  ? Math.min(1,+savedVolume) : 1;
+function outputVolume(force){
+  return .82*Math.max(settings.voiceVolume,force ? .8:0);
+}
 if(settings.customKey&&!settings.openaiKey){settings.openaiKey=settings.customKey;settings.openaiModel=settings.customModel||settings.openaiModel}
 if(settings.provider==='custom')settings.provider='chatgpt';
 let log=store.get('chatlog',[]);
@@ -63,7 +69,7 @@ let lineIdx=Math.floor(Math.random()*lines.length);
 const ICONS=window.REF_ICONS||{};
 /* 許可要求をタップ内で開始できるよう、ローカルの要素定義だけ先に読む。 */
 const roomView=$('#roomView');
-const homeVersion=31;
+const homeVersion=32;
 const debugPanel=$('#avatarDebug');
 debugPanel.hidden=store.get('hideAvatarDebug',false);
 const avatarStatus=$('#avatarStatus');
@@ -130,9 +136,10 @@ async function syncAvatar(){
   const timeout=setTimeout(()=>failed(new DOMException('45秒経過','TimeoutError')),45000);
   session.signal.addEventListener('abort',()=>{clearTimeout(timeout);clearInterval(refresh)},{once:true});
   try{
-    const {startAvatar}=await import('./avatar.mjs?v=31');
+    const {startAvatar}=await import('./avatar.mjs?v=32');
     if(session.signal.aborted)return;
     let greeted=false;
+    greetingPending=false;
     function ready(){
       clearTimeout(timeout);
       phase='描画中';
@@ -173,7 +180,7 @@ function toggleRoomView(){
   roomView.requestPermissions().catch(()=>{});
 }
 window.addEventListener('pagehide',stopRoomView);
-import('./vendor/window-box-standalone.mjs?v=31').then(({WindowBoxElement,createBrowserSources})=>{
+import('./vendor/window-box-standalone.mjs?v=32').then(({WindowBoxElement,createBrowserSources})=>{
   const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
   WindowBoxElement.registerDefaultSources(({engine,device,onSourceError})=>{
     const suite=createBrowserSources({
@@ -203,7 +210,24 @@ function bubble(t){
 function restoreBubble(){
   if(reactionTimer!==null)bubble(previousLine);
 }
-let lastReactionVoice=-Infinity;
+let greetingPending=false,queuedReaction=null;
+async function playReaction(line){
+  const owner=avatarSession;
+  if(!owner||!settings.tts||document.hidden||callMode||busy||listening)return;
+  if(speaking){
+    if(voiceOwner===owner)queuedReaction=line;
+    return;
+  }
+  const greeting=line==='こんにちは！';
+  if(greeting)greetingPending=false;
+  const played=await speak(line,false,owner);
+  if(owner.signal.aborted||voiceOwner!==owner||!settings.tts)return;
+  if(!played&&greeting)greetingPending=true;
+  const next=queuedReaction;
+  queuedReaction=null;
+  if(next)void playReaction(next);
+  else if(played&&greetingPending)void playReaction('こんにちは！');
+}
 function autoVoiceReady(){
   return ttsUnlocked||(settings.voiceEngine==='chibi'&&chibiReady&&voiceCtx?.state==='running');
 }
@@ -215,11 +239,12 @@ function showReaction(zone,automatic=zone==='ack'){
   clearTimeout(reactionTimer);
   text.textContent={head:'えへへ♪',cheek:'んっ、つんつんしないで〜',body:'わっ！',guard:'わっ、びっくりした！',wave:'こんにちは！',ack:'うんうん。'}[zone];
   reactionTimer=setTimeout(restoreBubble,2600);
-  // 初回の自動挨拶は解錠前なら吹き出しだけ。タッチ発話は操作内で開始する。
-  if(settings.tts&&!speaking&&(!automatic||autoVoiceReady())&&performance.now()-lastReactionVoice>=1100){
-    lastReactionVoice=performance.now();
-    void speak(text.textContent,false,avatarSession).catch(()=>{});
+  if(!settings.tts)return;
+  if(automatic&&!autoVoiceReady()){
+    if(zone==='wave')greetingPending=true;
+    return;
   }
+  void playReaction(text.textContent);
 }
 function notice(t){$('#noticeText').textContent=t;$('#notice').hidden=false}
 $('#noticeOk').addEventListener('click',()=>{$('#notice').hidden=true});
@@ -250,13 +275,13 @@ if('speechSynthesis' in window){try{speechSynthesis.getVoices();speechSynthesis.
 function ttsSupported(){return 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window}
 function speakDevice(t,force){
   if(!ttsSupported()){if(force)notice('このブラウザは読み上げに対応していないよ。iPhoneではSafariで開いてね。');return Promise.resolve(false)}
-  if(!force&&!settings.tts)return Promise.resolve(false);
+  if(!settings.tts)return Promise.resolve(false);
   const text=String(t||'').replace(/\s+/g,' ').trim();
   if(!text)return Promise.resolve(false);
   const token=++speakToken;
   // 長文だけ文単位に分け、全てこの場（ジェスチャ直下）でキューに入れる
   const chunks=text.length>160?(text.match(/[^。！？\n]+[。！？]?/g)||[text]).map(c=>c.trim()).filter(Boolean):[text];
-  const vol=Math.max(0,Math.min(1,settings.voiceVolume??1));
+  const vol=outputVolume(force);
   return new Promise(res=>{
     let started=false,remaining=chunks.length,done=false;
     const finish=ok=>{if(done)return;done=true;clearInterval(keepAlive);clearTimeout(noStart);clearTimeout(deadline);
@@ -279,15 +304,15 @@ function speakDevice(t,force){
         finish(false);
         try{speechSynthesis.cancel()}catch{}
       }
-    },2500);
+    },5000);
     try{
       speechSynthesis.resume();
     }catch{}
     speaking=true;updateVoiceUI();
     for(const chunk of chunks){
       const u=new SpeechSynthesisUtterance(chunk);
-      u.lang='ja-JP';u.rate=1;u.pitch=1;
-      u.volume=force?Math.max(vol,0.8):vol; // テスト/オン直後は音量設定が0でも聞こえるように
+      u.lang='ja-JP';u.rate=.95;u.pitch=1;
+      u.volume=vol; // テスト/オン直後は音量設定が0でも聞こえるように
       const v=jaVoice();if(v)u.voice=v;
       liveUtterances.add(u);
       u.onstart=()=>{if(done||token!==speakToken)return;voicePlaying=u.volume>0;started=true;ttsUnlocked=true;ttsWarned=false};
@@ -303,6 +328,8 @@ function speakDevice(t,force){
   });
 }
 function stopSpeaking(){
+  queuedReaction=null;
+  greetingPending=false;
   speakToken++;
   const device=!!cancelDevice;
   cancelDevice?.();
@@ -340,7 +367,7 @@ function loadChibiModule(){
     // 通常スクリプトとして読み込む（動的importに依存しない）
     chibiModulePromise=new Promise((res,rej)=>{
       const sc=document.createElement('script');
-      sc.src='chibi.js?v=31';
+      sc.src='chibi.js?v=32';
       sc.onload=()=>{
         if(window.ChibiTTS){chibiModule=window.ChibiTTS;res(chibiModule)}
         else rej(new Error('chibi.jsを読み込めませんでした'));
@@ -395,7 +422,7 @@ function cleanForChibi(t){
     .replace(/\s+/g,' ').trim();
 }
 async function speak(t,force,owner=null){
-  if(!force&&!settings.tts)return false;
+  if(!settings.tts)return false;
   if(listening||(owner&&speaking))return false;
   if(speaking)stopSpeaking();
   voiceOwner=owner;
@@ -412,9 +439,9 @@ async function speak(t,force,owner=null){
     const m=await loadChibiModule();
     if(token!==speakToken)return false;
     m.unlockChibiAudio(voiceCtx);
-    const vol=Math.max(0,Math.min(1,settings.voiceVolume??1));
+    const vol=outputVolume(force);
     const played=await m.speakChibi(text,settings.chibiVoice==='yamato'?'yamato':'mio',
-      force?Math.max(vol,0.8):vol,
+      vol,
       ()=>{if(!chibiReady)showVoiceToast('音声読み込み中…')},
       voiceCtx,playing=>{
         if(token===speakToken)voicePlaying=playing&&(force||vol>0);
@@ -440,11 +467,21 @@ async function speak(t,force,owner=null){
   }
 }
 /* 前回chibi-ttsを選んでいたら、最初のタップで解錠して先読みする */
-document.addEventListener('pointerdown',()=>{
+function unlockVoice(){
+  if(!settings.tts)return;
+  if(ttsSupported()&&speechSynthesis.paused) speechSynthesis.resume();
   if(settings.voiceEngine!=='chibi')return;
   ensureVoiceCtx();
   if(!chibiReady&&!chibiFailed)void preloadChibiVoice();
-},{capture:true});
+}
+for(const type of ['pointerdown','pointerup','touchend']){
+  document.addEventListener(type,unlockVoice,{capture:true,passive:true});
+}
+// アバター自身のタップを優先し、余白の操作でも保留中の挨拶を解錠する。
+document.addEventListener('pointerup',event=>{
+  if(greetingPending&&!speaking&&event.isPrimary&&!event.target.closest('button,input,textarea,select,a,dialog,#sheet'))
+    void playReaction('こんにちは！');
+});
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
     ttsUnlocked=false;
@@ -1852,13 +1889,14 @@ function renderSettingsSheet(msg){
       }catch{$('#cityResults').innerHTML='<p class="note">検索できなかったよ。通信を確認してね。</p>'}
     };
     $('#sheetBody').querySelectorAll('button[data-voice-engine]').forEach(b=>b.onclick=()=>{
+      stopSpeaking();
       settings.voiceEngine=b.dataset.voiceEngine;saveSettings();
       if(settings.voiceEngine==='chibi'){
         chibiFailed=false;
         renderSettingsSheet();
         void preloadChibiVoice(); // 状態は #chibiStatus にその場で反映される
       }else{
-        stopSpeaking();renderSettingsSheet();
+        renderSettingsSheet();
       }
     });
     document.querySelectorAll('[data-chibi]').forEach(b=>b.onclick=()=>{
@@ -1877,6 +1915,7 @@ function renderSettingsSheet(msg){
       $('#voiceVolPct').textContent=e.target.value+'%';
     };
     $('#voiceTest').onclick=()=>{
+      if(!settings.tts){notice('読み上げをオンにしてから試してね。');return}
       const btn=$('#voiceTest');btn.textContent='声を出してるよ…';
       speak('こんにちは、'+settings.charName+'だよ。声のテストだよ。聞こえたら読み上げは使えるよ。',true)
         .then(ok=>{btn.textContent=ok?'声を試す（聞こえたね）':'声を試す（出なかったら消音解除して再タップ）'});
